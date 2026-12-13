@@ -132,7 +132,7 @@ This project uses OpenSpec for spec-driven development. When planning features o
    - `specs/<capability>/spec.md` - Requirement deltas
 5. Validate with `openspec validate <change-id> --strict`
 
-Drive the lifecycle with the user-scope OpenSpec commands: `/opsx:propose` (new change), `/opsx:apply` (implement it), `/opsx:archive` (archive it), or the matching `openspec-*` skills.
+Drive the lifecycle with the user-scope OpenSpec skills: `/openspec-propose` (new change), `/openspec-apply-change` (implement it), `/openspec-archive-change` (archive it).
 
 ## Testing Notes
 
