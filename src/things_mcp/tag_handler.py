@@ -67,7 +67,8 @@ def ensure_tags_exist(tags: list[str]) -> bool:
 
         # "" is success: the script returns only the error numbers of failed tags
         if result is False:
-            logger.error(f"Failed to check {len(tags)} tag(s): AppleScript failed")
+            # run_applescript already logged the error with its reason
+            logger.warning(f"Failed to check {len(tags)} tag(s): AppleScript failed")
             return False
         if result:
             logger.error(

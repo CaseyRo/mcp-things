@@ -4,7 +4,7 @@ From here on, versions are git tags (`v*`), cut by the release workflow; entries
 
 ## Unreleased
 
-- fix: the tag check logs an error only when a tag could not be checked or created, with the number of tags and the AppleScript error number instead of the tag names. Before, every successful check logged `Failed to ensure tags exist`, and a tag that could not be created was not reported.
+- fix: the tag check logs an error only when a tag could not be checked or created, with the AppleScript error number and never the tag names. Every failed AppleScript call now logs that number (for example -600: Things not running, -1743: no permission). Before, every successful check logged `Failed to ensure tags exist`, and a tag that could not be created was not reported.
 - fix: daily-review, weekly-review, focus-mode and the other payload tools dump their models by alias, so to-dos carry `list` instead of `list_label`. The output schema forbids `list_label`, and the Cloudflare portal rejected every such result with -32602 (COS-279).
 - `process-inbox` with `all=True` takes `include_today`: one call returns the Inbox and the open Today to-dos, each with `bucket` ("Inbox" or "Today") and `age_days` (whole days since created). Built for the nightly casey-os intake (COS-279).
 - fix(process-inbox): `data` is always a list (one item in the default mode). Its output schema was the union `Todo | list[Todo]`, which the anyOf flattener cut to `Todo`, so every `all=True` result failed validation at the Cloudflare portal (COS-279).

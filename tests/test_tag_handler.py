@@ -14,10 +14,10 @@ from things_mcp.tag_handler import ensure_tags_exist, get_existing_tags
 def osascript(monkeypatch):
     """Stand in for the osascript process, so the real bridge handles its output."""
 
-    def _set(stdout="", returncode=0):
+    def _set(stdout="", returncode=0, stderr=""):
         run = mock.Mock(
             return_value=subprocess.CompletedProcess(
-                ["osascript"], returncode, stdout=stdout, stderr=""
+                ["osascript"], returncode, stdout=stdout, stderr=stderr
             )
         )
         monkeypatch.setattr("things_mcp.applescript_bridge.subprocess.run", run)
@@ -54,9 +54,21 @@ class TestEnsureTagsExist:
         assert script.count("set end of failed to errNum") == 3
         assert script.endswith("  return failed\nend tell")
 
-    def test_script_failure_logs_count(self, osascript, caplog):
-        osascript(returncode=1)
+    @pytest.mark.parametrize(
+        ("stderr", "reason"),
+        [
+            ("9:14: execution error: no alpha (12) here (-600)\n", "-600"),
+            ("9:14: execution error: no alpha (12) here (-1743)\n", "-1743"),
+            ("no alpha", "unknown"),
+        ],
+    )
+    def test_script_failure_logs_one_error_with_reason(
+        self, osascript, caplog, stderr, reason
+    ):
+        osascript(returncode=1, stderr=stderr)
         assert ensure_tags_exist(["alpha", "beta"]) is False
+        errors = [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
+        assert errors == [f"AppleScript process returned error {reason}"]
         assert "Failed to check 2 tag(s): AppleScript failed" in caplog.text
         assert "alpha" not in caplog.text
 
