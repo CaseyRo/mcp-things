@@ -14,8 +14,6 @@ from typing import Any
 
 import httpx
 
-from things_mcp.settings import get_settings
-
 # Header names required by MCP streamable-http transport (SDK 1.26+)
 MCP_SESSION_ID_HEADER = "mcp-session-id"
 MCP_PROTOCOL_VERSION_HEADER = "mcp-protocol-version"
@@ -81,17 +79,23 @@ class MCPClient:
     and verify server compliance with MCP specification.
     """
 
-    def __init__(self, base_url: str, timeout: float = 30.0):
+    def __init__(
+        self,
+        base_url: str,
+        timeout: float = 30.0,
+        headers: dict[str, str] | None = None,
+    ):
         """Initialize MCP client.
 
         Args:
             base_url: Base URL of the MCP server (e.g., "http://localhost:8009")
             timeout: Request timeout in seconds
+            headers: Headers for every request (Authorization, User-Agent)
         """
         self.base_url = base_url.rstrip("/")
         self.endpoint = f"{self.base_url}/mcp"
         self.timeout = timeout
-        self.client = httpx.AsyncClient(timeout=timeout)
+        self.client = httpx.AsyncClient(timeout=timeout, headers=headers)
         self._session_id: str | None = None
         self._protocol_version: str | None = None
 
@@ -278,16 +282,9 @@ class MCPClient:
         if "result" not in response:
             raise ValueError("Response missing result field")
 
-        # Treat result content that indicates failure (e.g. server returns text error)
-        result = response["result"]
-        if "content" in result and isinstance(result["content"], list):
-            for item in result["content"]:
-                if isinstance(item, dict) and item.get("type") == "text":
-                    text = (item.get("text") or "").lower()
-                    if "error" in text or "not found" in text or "unknown tool" in text:
-                        raise ValueError(
-                            f"Tool call failed: {item.get('text', 'Unknown error')}"
-                        )
+        if response["result"].get("isError"):
+            content = response["result"].get("content") or [{}]
+            raise ValueError(f"Tool call failed: {content[0].get('text')}")
 
         return response
 
@@ -306,43 +303,14 @@ class MCPClient:
         Raises:
             ValueError: If tool call failed
         """
-        # Add n8n-specific extra parameters that should be stripped
-        n8n_params = {
-            "name": name,
-            "arguments": arguments or {},
-            "toolCallId": "test-call-id-123",
-            "sessionId": "test-session-456",
-            "action": "execute",
-            "chatInput": "test input",
-        }
-
-        request = self._create_request("tools/call", params=n8n_params)
-        response = await self._send_request(request)
-
-        if "error" in response:
-            error = response["error"]
-            raise ValueError(
-                f"Tool call failed: {error.get('message', 'Unknown error')} "
-                f"(code: {error.get('code', 'unknown')})"
-            )
-
-        if "result" not in response:
-            raise ValueError("Response missing result field")
-
-        return response
-
-
-async def create_mcp_client(base_url: str | None = None) -> MCPClient:
-    """Create an MCP client with default settings.
-
-    Args:
-        base_url: Optional base URL (defaults to server settings)
-
-    Returns:
-        Configured MCPClient instance
-    """
-    if base_url is None:
-        settings = get_settings()
-        base_url = f"http://{settings.things_mcp_host}:{settings.things_mcp_port}"
-
-    return MCPClient(base_url)
+        # n8n puts its own fields between the tool's arguments
+        return await self.call_tool(
+            name,
+            {
+                **(arguments or {}),
+                "toolCallId": "test-call-id-123",
+                "sessionId": "test-session-456",
+                "action": "execute",
+                "chatInput": "test input",
+            },
+        )

@@ -1,22 +1,13 @@
-"""Smoke tests for server startup and basic functionality.
+"""Smoke tests for server startup.
 
-These tests verify that the server can start and endpoints respond.
-Note: These are integration tests that may require Things 3 to be available.
+These start the server the way `uv run server` does and check that it answers,
+and that a server that does not is a failure and not a skip.
 """
 
-import subprocess
-import sys
-import time
-from pathlib import Path
-
+import httpx
 import pytest
 
-from tests.conftest import free_port
-
-try:
-    import httpx
-except ImportError:
-    httpx = None
+from tests.conftest import TEST_API_KEY, running_server
 
 
 @pytest.mark.integration
@@ -24,58 +15,35 @@ except ImportError:
 class TestServerStartup:
     """Test that server starts correctly and endpoints respond."""
 
-    @pytest.fixture
-    def server_process(self):
-        """Start server in background on its own port (mcp_server_process has another)."""
-        import os
+    def test_server_starts_and_mcp_needs_the_key(self):
+        """The installed entry point serves /mcp, to clients with the key only."""
+        request = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
 
-        self.port = free_port()
-        env = os.environ.copy()
-        env["THINGS_MCP_PORT"] = str(self.port)
-        process = subprocess.Popen(
-            [sys.executable, "-m", "things_mcp.things_fast_server"],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            cwd=str(Path.home()),  # the test home: the server reads .env from here
-            env=env,
-        )
-        # Wait for server to start
-        time.sleep(3)
-        yield process
-        process.terminate()
-        try:
-            process.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait()
+        with running_server("-m", "things_mcp.things_fast_server") as server:
+            url = f"{server.base_url}/mcp"
+            headers = {"Authorization": f"Bearer {TEST_API_KEY}"}
+            assert httpx.post(url, json=request).status_code == 401
+            response = httpx.post(url, json=request, headers=headers)
 
-    @pytest.mark.skipif(httpx is None, reason="httpx not installed")
-    def test_server_starts_successfully(self, server_process):
-        """Server should start without errors."""
-        if server_process.poll() is not None:
-            _, stderr = server_process.communicate()
-            pytest.skip(
-                f"Server exited with {server_process.returncode}; stderr: {stderr!r}"
-            )
+        assert response.status_code == 200
+        assert "get-tasks" in response.text
 
-    @pytest.mark.skipif(httpx is None, reason="httpx not installed")
-    def test_streamable_http_endpoint_responds(self, server_process):
-        """Streamable-HTTP endpoint should respond to requests."""
-        url = f"http://127.0.0.1:{self.port}/mcp"
 
-        time.sleep(1)
-
-        try:
-            response = httpx.get(url, timeout=5)
-            # 200/404/405 OK; 400 possible in MCP 1.26+ when GET without session;
-            # 401 expected when auth is enabled (bearer token required)
-            assert response.status_code in [
-                200,
-                400,
-                401,
-                404,
-                405,
-            ], f"Expected 200/400/401/404/405, got {response.status_code}"
-        except httpx.ConnectError:
-            pytest.skip("Server not accessible")
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("code", "message"),
+    [
+        # More than a pipe holds, so a blocked child would end in a timeout.
+        ("import sys; sys.exit('x' * 200_000 + 'boom')", "exited 1.*boom"),
+        (
+            "import sys, time; print('stuck', file=sys.stderr, flush=True); "
+            "time.sleep(60)",
+            "no answer in 2s.*stuck",
+        ),
+    ],
+    ids=["dies", "silent"],
+)
+def test_a_server_that_is_not_there_fails_with_its_output(code, message):
+    with pytest.raises(pytest.fail.Exception, match=f"(?s){message}"):
+        with running_server("-c", code, timeout=2):
+            pass

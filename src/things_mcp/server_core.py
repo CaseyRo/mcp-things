@@ -402,26 +402,19 @@ class ClientCompatibilityMiddleware(Middleware):
                 f"Client '{client}' — applying standard schema transforms (anyOf only)"
             )
 
-        for tool in tools:
-            if hasattr(tool, "parameters") and tool.parameters:
-                transformed_params = _transform_schema_for_client(
-                    tool.parameters, is_chatgpt=is_chatgpt
-                )
-                tool.parameters.clear()
-                tool.parameters.update(transformed_params)
-
-            # Output schemas: published in tools/list as `outputSchema`. The
-            # FastMCP Tool model exposes this as `output_schema` on the
-            # Pythonic side.
-            output_schema = getattr(tool, "output_schema", None) or getattr(
-                tool, "outputSchema", None
+        # Copies: the registered tools are shared, so changing them in place would
+        # leave ChatGPT's strict schemas to every client that lists tools later.
+        tools = [
+            tool.model_copy(
+                update={
+                    field: _transform_schema_for_client(
+                        getattr(tool, field), is_chatgpt=is_chatgpt
+                    )
+                    for field in ("parameters", "output_schema")
+                }
             )
-            if isinstance(output_schema, dict) and output_schema:
-                transformed_output = _transform_schema_for_client(
-                    output_schema, is_chatgpt=is_chatgpt
-                )
-                output_schema.clear()
-                output_schema.update(transformed_output)
+            for tool in tools
+        ]
 
         logger.info(f"Processed {len(tools)} tool schemas for client '{client}'")
         return tools

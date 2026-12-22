@@ -188,7 +188,6 @@ async def test_chatgpt_user_agent_strips_anyof_from_output_schemas(monkeypatch):
         return tools
 
     transformed = await compat.on_list_tools(object(), passthrough)
-    assert transformed is tools
 
     # Sanity: a freshly generated envelope schema has anyOf inside it (the
     # `data` field is `DataT | None`, every optional Todo field, etc.). After

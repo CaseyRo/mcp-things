@@ -1,18 +1,25 @@
-"""Integration tests for streamable-http transport compliance.
+"""Integration tests for the streamable-http transport.
 
-Tests verify MCP streamable-http transport works correctly with n8n and ChatGPT
-compatibility requirements. Focuses on protocol-level testing through actual
-HTTP requests.
-
-Uses TestClient for faster tests (no subprocess overhead) and real server
-for tests requiring Things 3 integration.
+Each test sends real HTTP requests to a server process (`mcp_client`) and checks
+what a client gets back, n8n's and ChatGPT's special treatment included.
 """
 
+import json
 import time
 
 import pytest
 
 from tests.conftest import generate_test_title
+
+CHATGPT = "ChatGPT-User/1.0"
+N8N = "n8n"
+
+
+async def list_tools_as(mcp_client, user_agent):
+    """The tools by name, as a client with this User-Agent gets them."""
+    mcp_client.client.headers["User-Agent"] = user_agent
+    response = await mcp_client.list_tools()
+    return {tool["name"]: tool for tool in response["result"]["tools"]}
 
 
 @pytest.mark.integration
@@ -21,190 +28,108 @@ class TestStreamableHTTPTransport:
 
     @pytest.mark.asyncio
     async def test_tool_discovery(self, mcp_client):
-        """Test tool discovery via streamable-http."""
+        """Every listed tool has the fields a client needs, by their wire names."""
         response = await mcp_client.list_tools()
 
-        assert "result" in response
-        assert "tools" in response["result"]
-        assert isinstance(response["result"]["tools"], list)
-        assert len(response["result"]["tools"]) > 0
-
-        # Verify tool structure
-        tool = response["result"]["tools"][0]
-        assert "name" in tool
-        assert "description" in tool
-        assert "inputSchema" in tool
-
-    @pytest.mark.asyncio
-    async def test_tool_discovery_response_format(self, mcp_client):
-        """Test tool discovery response format validation."""
-        response = await mcp_client.list_tools()
-
-        # Verify JSON-RPC structure
-        assert response["jsonrpc"] == "2.0"
-        assert "id" in response
-        assert "result" in response
-
-        # Verify tools array structure
         tools = response["result"]["tools"]
+        assert tools
         for tool in tools:
-            assert "name" in tool
-            assert "description" in tool
-            assert "inputSchema" in tool
-            # Verify schema is a dict
-            assert isinstance(tool["inputSchema"], dict)
+            assert tool["name"]
+            assert tool["description"]
+            assert tool["inputSchema"]["type"] == "object"
+            assert {"data", "summary", "meta"} <= set(
+                tool["outputSchema"]["properties"]
+            )
 
     @pytest.mark.asyncio
-    async def test_tool_invocation_required_params(self, mcp_client):
-        """Test tool invocation with only required parameters."""
-        # Use a read-only tool that doesn't require Things 3
-        response = await mcp_client.call_tool("get-cache-stats", arguments={})
+    async def test_tool_invocation(self, mcp_client):
+        """A tool call returns both the text and the structured result."""
+        response = await mcp_client.call_tool("get-cache-stats")
 
-        assert "result" in response
-        assert "content" in response["result"]
-        assert isinstance(response["result"]["content"], list)
+        result = response["result"]
+        assert result["content"][0]["type"] == "text"
+        assert "Cache Statistics" in result["content"][0]["text"]
+        assert "hit_rate" in result["structuredContent"]["data"]
 
     @pytest.mark.asyncio
     async def test_tool_invocation_optional_params(self, mcp_client):
-        """Test tool invocation with optional parameters."""
-        # Use get-cache-stats (no required params, small response) to avoid SSE streaming issues
-        response = await mcp_client.call_tool("get-cache-stats", arguments={})
+        """An optional argument reaches the tool."""
+        response = await mcp_client.call_tool("triage-insights", {"days": 3})
 
-        assert "result" in response
-        assert "content" in response["result"]
+        assert response["result"]["structuredContent"]["data"]["period_days"] == 3
 
     @pytest.mark.asyncio
     async def test_tool_invocation_invalid_tool_name(self, mcp_client):
-        """Test error handling for invalid tool name."""
-        with pytest.raises(ValueError) as exc_info:
-            await mcp_client.call_tool("invalid-tool-name", arguments={})
-
-        assert (
-            "Tool call failed" in str(exc_info.value)
-            or "error" in str(exc_info.value).lower()
-        )
+        """An unknown tool gives an error that names it."""
+        with pytest.raises(ValueError, match="Unknown tool: 'invalid-tool-name'"):
+            await mcp_client.call_tool("invalid-tool-name")
 
     @pytest.mark.asyncio
     async def test_tool_invocation_invalid_parameters(self, mcp_client):
-        """Test error handling for invalid parameters."""
-        # Try to call a tool with wrong parameter types
-        with pytest.raises(ValueError) as exc_info:
-            await mcp_client.call_tool("get-tasks", arguments={"project_uuid": 12345})
-
-        # Should get validation error
-        assert "error" in str(exc_info.value).lower() or "Tool call failed" in str(
-            exc_info.value
-        )
+        """A value of the wrong type gives an error that names the parameter."""
+        with pytest.raises(ValueError, match=r"(?s)days.*valid integer"):
+            await mcp_client.call_tool("triage-insights", {"days": "many"})
 
     @pytest.mark.asyncio
     async def test_n8n_extra_params_stripped(self, mcp_client):
-        """Test n8n extra parameters are stripped correctly."""
-        # Call tool with n8n-specific extra params - should work
+        """n8n's own fields are dropped; any other unknown argument is refused."""
         response = await mcp_client.call_tool_with_n8n_params(
-            "get-cache-stats", arguments={}
+            "triage-insights", {"days": 3}
         )
+        assert response["result"]["structuredContent"]["data"]["period_days"] == 3
 
-        assert "result" in response
-        # Tool should execute successfully despite extra params
-        assert "content" in response["result"]
+        with pytest.raises(ValueError, match=r"(?s)notFromN8n.*Unexpected keyword"):
+            await mcp_client.call_tool("triage-insights", {"notFromN8n": "x"})
 
     @pytest.mark.asyncio
     async def test_n8n_null_values_handled(self, mcp_client):
-        """Test n8n null values are handled correctly."""
-        # Call tool with no args (optional params omitted); small response for reliable SSE parse
-        response = await mcp_client.call_tool("get-cache-stats", arguments={})
+        """An explicit null counts as not given: `days` is an int, 7 by default."""
+        response = await mcp_client.call_tool("triage-insights", {"days": None})
 
-        assert "result" in response
-        assert "content" in response["result"]
+        assert response["result"]["structuredContent"]["data"]["period_days"] == 7
 
     @pytest.mark.asyncio
-    async def test_n8n_anyof_schema_flattening(self, mcp_client):
-        """Test anyOf schema flattening for n8n compatibility."""
-        response = await mcp_client.list_tools()
+    @pytest.mark.parametrize("user_agent", [N8N, CHATGPT, "claude-user"])
+    async def test_anyof_schema_flattening(self, mcp_client, user_agent):
+        """Every client gets type arrays instead of anyOf."""
+        tools = await list_tools_as(mcp_client, user_agent)
 
-        tools = response["result"]["tools"]
-        # Find a tool with optional parameters (likely to have anyOf)
-        tool_with_optional = None
-        for tool in tools:
-            schema = tool.get("inputSchema", {})
-            props = schema.get("properties", {})
-            if props:
-                # Check if any property has type array (flattened anyOf)
-                for prop_schema in props.values():
-                    if isinstance(prop_schema.get("type"), list):
-                        tool_with_optional = tool
-                        break
-                if tool_with_optional:
-                    break
-
-        # Verify schemas don't have anyOf (should be flattened)
-        for tool in tools:
-            schema = tool.get("inputSchema", {})
-            assert "anyOf" not in str(schema), (
-                f"Tool {tool['name']} still has anyOf in schema"
-            )
+        for tool in tools.values():
+            schemas = json.dumps([tool["inputSchema"], tool["outputSchema"]])
+            assert '"anyOf"' not in schemas, tool["name"]
+        energy = tools["get-tasks"]["inputSchema"]["properties"]["energy"]
+        assert energy["type"] == ["string", "null"]
 
     @pytest.mark.asyncio
-    async def test_chatgpt_additional_properties(self, mcp_client):
-        """Test ChatGPT compatibility: additionalProperties: false in schemas."""
-        response = await mcp_client.list_tools()
+    @pytest.mark.parametrize("user_agent", [CHATGPT, "openai-mcp/1.0.0"])
+    async def test_chatgpt_gets_strict_schemas(self, mcp_client, user_agent):
+        """ChatGPT: no additional properties, and every field required."""
+        tools = await list_tools_as(mcp_client, user_agent)
 
-        tools = response["result"]["tools"]
-        for tool in tools:
-            schema = tool.get("inputSchema", {})
-            # Check if schema has properties (object type)
-            if "properties" in schema:
-                assert schema.get("additionalProperties") is False, (
-                    f"Tool {tool['name']} missing additionalProperties: false"
-                )
-
-                # Check nested objects
-                for prop_schema in schema.get("properties", {}).values():
-                    if isinstance(prop_schema, dict) and "properties" in prop_schema:
-                        assert prop_schema.get("additionalProperties") is False, (
-                            f"Tool {tool['name']} nested object missing additionalProperties: false"
-                        )
+        for tool in tools.values():
+            for schema in (tool["inputSchema"], tool["outputSchema"]):
+                for model in (schema, *schema.get("$defs", {}).values()):
+                    if "properties" not in model:
+                        continue
+                    assert model["additionalProperties"] is False, tool["name"]
+                    assert set(model.get("required", [])) == set(model["properties"]), (
+                        tool["name"]
+                    )
+        days = tools["triage-insights"]["inputSchema"]["properties"]["days"]
+        assert days["type"] == ["integer", "null"]
 
     @pytest.mark.asyncio
-    async def test_standard_client_optional_fields(self, mcp_client):
-        """Test that non-ChatGPT clients get standard schemas with optional fields.
+    @pytest.mark.parametrize("user_agent", [N8N, "claude-user", "some-client/1.0"])
+    async def test_other_clients_keep_optional_fields(self, mcp_client, user_agent):
+        """Other clients get no strict schemas, also right after ChatGPT got its own."""
+        await list_tools_as(mcp_client, CHATGPT)
+        tools = await list_tools_as(mcp_client, user_agent)
 
-        ChatGPT strict-mode transforms (all-fields-required, additionalProperties:false)
-        are only applied when a ChatGPT User-Agent is detected. Standard clients should
-        get normal JSON Schema where optional parameters are NOT in the required array.
-        """
-        response = await mcp_client.list_tools()
-
-        tools = response["result"]["tools"]
-        # Find a tool that has optional parameters (e.g., get-tasks)
-        get_tasks = next((t for t in tools if t["name"] == "get-tasks"), None)
-        assert get_tasks is not None, "get-tasks tool not found"
-
-        schema = get_tasks.get("inputSchema", {})
-        props = set(schema.get("properties", {}).keys())
-        required = set(schema.get("required", []))
-
-        # Standard clients should NOT have all fields required
-        # get-tasks has many optional params (view, context, energy, etc.)
-        assert props != required, (
-            "Standard client should not get ChatGPT strict-mode schemas "
-            "(all fields required). Only ChatGPT clients should."
-        )
-        # anyOf should still be flattened for all clients
-        for prop_schema in schema.get("properties", {}).values():
-            assert "anyOf" not in prop_schema, (
-                "anyOf should be flattened to type arrays for all clients"
-            )
-
-    @pytest.mark.asyncio
-    async def test_accept_header_wildcard_support(self, mcp_client):
-        """Test Accept header wildcard support."""
-        # Test that wildcard Accept header works
-        # The client already uses proper Accept headers, so this test verifies
-        # the server accepts requests with wildcard headers
-        response = await mcp_client.list_tools()
-        assert "result" in response
-        assert "tools" in response["result"]
+        assert tools["capture-task"]["inputSchema"]["required"] == ["title"]
+        insights = tools["triage-insights"]
+        assert not insights["inputSchema"].get("required")
+        assert insights["inputSchema"]["properties"]["days"]["type"] == "integer"
+        assert "additionalProperties" not in insights["outputSchema"]
 
     @pytest.mark.real
     @pytest.mark.asyncio
