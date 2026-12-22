@@ -62,12 +62,12 @@ The system SHALL provide smoke tests that verify the server can start and endpoi
 #### Scenario: Streamable-HTTP endpoint responds
 
 - **WHEN** the server is running and streamable-http endpoint is enabled
-- **THEN** the test verifies HTTP requests to `/mcp` receive a response (200, 404, or 405)
+- **THEN** the test verifies HTTP requests to `/mcp` receive 401 without the API key and 200 with it
 
-#### Scenario: Graceful handling when server unavailable
+#### Scenario: Server unavailable is a failure
 
 - **WHEN** smoke tests are run but server is not accessible
-- **THEN** the test gracefully skips without failing the test suite
+- **THEN** the test fails and shows the server's output; it never skips
 
 ### Requirement: Transport Smoke Tests
 

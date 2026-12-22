@@ -22,6 +22,15 @@ async def list_tools_as(mcp_client, user_agent):
     return {tool["name"]: tool for tool in response["result"]["tools"]}
 
 
+def object_schemas(schema):
+    """Every object schema with properties in `schema`, itself and nested ones."""
+    if "properties" in schema:
+        yield schema
+    for value in schema.values():
+        if isinstance(value, dict):
+            yield from object_schemas(value)
+
+
 @pytest.mark.integration
 class TestStreamableHTTPTransport:
     """Test streamable-http transport compliance and client compatibility."""
@@ -103,14 +112,12 @@ class TestStreamableHTTPTransport:
     @pytest.mark.asyncio
     @pytest.mark.parametrize("user_agent", [CHATGPT, "openai-mcp/1.0.0"])
     async def test_chatgpt_gets_strict_schemas(self, mcp_client, user_agent):
-        """ChatGPT: no additional properties, and every field required."""
+        """ChatGPT: no additional properties, every field required, nested too."""
         tools = await list_tools_as(mcp_client, user_agent)
 
         for tool in tools.values():
             for schema in (tool["inputSchema"], tool["outputSchema"]):
-                for model in (schema, *schema.get("$defs", {}).values()):
-                    if "properties" not in model:
-                        continue
+                for model in object_schemas(schema):
                     assert model["additionalProperties"] is False, tool["name"]
                     assert set(model.get("required", [])) == set(model["properties"]), (
                         tool["name"]
