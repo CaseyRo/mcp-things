@@ -80,8 +80,10 @@ def run_applescript(script: str) -> str | bool:
 
         if result.returncode != 0:
             stderr_output = result.stderr or ""
+            # Only the trailing error number: the stderr text can hold user content
+            number = re.search(r"\((-?\d+)\)\s*$", stderr_output)
             logger.error(
-                "AppleScript process returned error",
+                f"AppleScript process returned error {number[1] if number else 'unknown'}",
                 extra={
                     "returncode": result.returncode,
                     "stderr_length": len(stderr_output),

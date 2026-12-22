@@ -51,8 +51,6 @@ not running or a permission problem.
 
 ## Misleading log lines
 
-- `ERROR Failed to ensure tags exist` appears on successful calls: the tag check treats an
-  empty AppleScript result as a failure. Ignore it unless tags are actually missing.
 - After updating the server, a client session that was open before the restart can reject
   results with "Structured content does not match the tool's output schema". Reconnect the
   client so it fetches the current schemas.
