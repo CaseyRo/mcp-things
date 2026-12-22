@@ -8,9 +8,12 @@ import tempfile
 import time
 import unittest.mock as mock
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
+import httpx
 import mcp.types as types
 import pytest
 
@@ -25,6 +28,8 @@ sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 # paths at import, so pytest_configure has to redirect HOME first.
 
 _real_run = False
+
+TEST_API_KEY = "tmcp_test-key"
 
 
 def free_port() -> int:
@@ -72,7 +77,7 @@ def _isolate(config) -> None:
         HOME=str(home),
         PATH=f"{stand_ins}{os.pathsep}{os.environ['PATH']}",
         FASTMCP_ENV_FILE=os.devnull,
-        THINGS_MCP_API_KEY="tmcp_test-key",
+        THINGS_MCP_API_KEY=TEST_API_KEY,
         THINGS_MCP_PORT=str(free_port()),
     )
 
@@ -560,102 +565,81 @@ def generate_test_title(prefix: str = "MCP-TEST") -> str:
 # ============================================================================
 
 
-# Note: TestClient doesn't work with streamable-http transport because it requires
-# lifespan initialization. We use real server processes for integration tests instead.
+@contextmanager
+def running_server(*command: str, timeout: float = 30):
+    """Run `python <command>` as a server on its own port, ready to answer.
+
+    A server that dies or does not answer fails the test with its output. Never
+    skip here: a skip hides that the HTTP tests check nothing.
+    """
+    root = Path(__file__).parent.parent
+    base_url = f"http://127.0.0.1:{free_port()}"
+    env = os.environ | {
+        "THINGS_MCP_HOST": "127.0.0.1",
+        "THINGS_MCP_PORT": base_url.rpartition(":")[2],
+        "THINGS_MCP_API_KEY": TEST_API_KEY,
+    }
+
+    # A file, because nobody reads a pipe while the tests run and a full one blocks.
+    with tempfile.NamedTemporaryFile() as output:
+        process = subprocess.Popen(
+            [sys.executable, *command],
+            stdout=output,
+            stderr=subprocess.STDOUT,
+            # The server reads .env from its working directory
+            cwd=root if _real_run else Path.home(),
+            env=env,
+        )
+
+        def wait_until_healthy() -> None:
+            deadline = time.monotonic() + timeout
+            while process.poll() is None and time.monotonic() < deadline:
+                try:
+                    if httpx.get(f"{base_url}/health", timeout=2).is_success:
+                        return
+                except httpx.TransportError:
+                    pass
+                time.sleep(0.1)
+            code = process.poll()
+            state = (
+                f"gave no answer in {timeout}s" if code is None else f"exited {code}"
+            )
+            log = Path(output.name).read_text(errors="replace")[-5000:]
+            pytest.fail(f"The test server {state}. Its output:\n{log}")
+
+        try:
+            wait_until_healthy()
+            yield SimpleNamespace(
+                base_url=base_url, wait_until_healthy=wait_until_healthy
+            )
+        finally:
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
 
 
 @pytest.fixture(scope="session")
-def mcp_server_process():
-    """Start MCP server in background for real integration tests.
-
-    Only used for tests that require a real HTTP server (marked with @pytest.mark.real).
-    Most tests should use mcp_test_client fixture instead.
-    """
-    # Use the entry point script at project root
-    server_script = Path(__file__).parent.parent / "things_fast_server.py"
-
-    # Set transport to streamable-http only for testing
-    original_transport = os.environ.get("THINGS_MCP_TRANSPORT")
-    os.environ["THINGS_MCP_TRANSPORT"] = "streamable-http"
-
-    # The server reads .env from its working directory
-    cwd = Path(__file__).parent.parent if _real_run else Path.home()
-
-    try:
-        process = subprocess.Popen(
-            [sys.executable, str(server_script)],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            cwd=str(cwd),
-            env=os.environ.copy(),
-        )
-        # Wait for server to start
-        time.sleep(3)
-
-        # Verify server is running
-        if process.poll() is not None:
-            # Server died - check stderr
-            _stdout, stderr = process.communicate()
-            pytest.skip(f"Server failed to start: {stderr}")
-
-        yield process
-
-        # Cleanup
-        process.terminate()
-        try:
-            process.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait()
-    finally:
-        # Restore original transport setting
-        if original_transport is not None:
-            os.environ["THINGS_MCP_TRANSPORT"] = original_transport
-        elif "THINGS_MCP_TRANSPORT" in os.environ:
-            del os.environ["THINGS_MCP_TRANSPORT"]
+def mcp_server():
+    """One server for all HTTP tests of the session."""
+    script = Path(__file__).parent.parent / "things_fast_server.py"
+    with running_server(str(script)) as server:
+        yield server
 
 
 @pytest.fixture
-async def mcp_client(mcp_server_process):
-    """Create MCP client connected to real server process.
+async def mcp_client(mcp_server):
+    """MCP client with the owner's key, connected to the session's server."""
+    from tests.mcp_client import MCPClient
 
-    Only used for tests marked with @pytest.mark.real.
-    """
-    import httpx
-
-    from tests.mcp_client import create_mcp_client
-    from things_mcp.settings import get_settings
-
-    # Wait and verify server is accessible
-    settings = get_settings()
-    base_url = f"http://{settings.things_mcp_host}:{settings.things_mcp_port}"
-
-    # Try to connect with retries
-    max_retries = 10
-    for attempt in range(max_retries):
-        try:
-            async with httpx.AsyncClient() as test_client:
-                # Try POST to /mcp endpoint (GET might return 405)
-                response = await test_client.post(
-                    f"{base_url}/mcp",
-                    json={"jsonrpc": "2.0", "id": "test", "method": "tools/list"},
-                    timeout=2,
-                )
-                # Any response means server is up
-                if response.status_code in [200, 400, 404, 405]:
-                    break
-        except (httpx.ConnectError, httpx.TimeoutException) as e:
-            if attempt < max_retries - 1:
-                time.sleep(0.5)
-                continue
-            pytest.skip(f"Server not accessible after {max_retries} attempts: {e}")
-    else:
-        pytest.skip("Server not accessible")
-
-    client = await create_mcp_client(base_url)
+    client = MCPClient(
+        mcp_server.base_url, headers={"Authorization": f"Bearer {TEST_API_KEY}"}
+    )
     yield client
     await client.close()
+    mcp_server.wait_until_healthy()  # shows the output if this test brought it down
 
 
 # ============================================================================

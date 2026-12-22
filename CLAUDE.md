@@ -142,6 +142,7 @@ Drive the lifecycle with the user-scope OpenSpec skills: `/openspec-propose` (ne
 ## Testing Notes
 
 - Default run is isolated: `pytest tests` excludes `real` (addopts in pytest.ini), and `tests/conftest.py` moves HOME to a temp folder, ignores `.env`, and fails a test that starts `osascript` or `open`. Never import `things_mcp` at the top of `conftest.py`; its paths are fixed at import
+- HTTP tests use `mcp_client` (one server process per session) or `running_server(...)` for their own; a server that does not answer fails the test with its output, it never skips
 - `-m real` must start the marker expression; such a run uses the live app and runs only `real` tests
 - Markers: `unit`, `integration`, `real`, `slow`; real tests require Things 3 (local/deployment only, never in CI)
 - Real tests need Things 3 running + `THINGS_AUTH_TOKEN` in `.env`; test data uses `MCP-TEST-` prefix and auto-cleans

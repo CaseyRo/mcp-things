@@ -8,7 +8,7 @@ This document describes the test suite for the Things MCP server.
 
 | File | Focus | Markers |
 |------|--------|---------|
-| `tests/conftest.py` | Shared fixtures, mock data, `mcp_server_process`, `mcp_client` | — |
+| `tests/conftest.py` | Shared fixtures, mock data, `running_server`, `mcp_server`, `mcp_client` | — |
 | `tests/mcp_client.py` | Lightweight MCP client for streamable-http tests | — |
 | `tests/pytest_test_results.py` | Pytest plugin that writes `test-results/test-results.md` | — |
 
