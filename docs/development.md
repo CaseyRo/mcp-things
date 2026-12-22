@@ -17,7 +17,7 @@ macOS, Things 3, Python 3.12+ and uv. The default branch is `source`.
 ## Everyday commands
 
 ```bash
-uv run pytest                           # CI-safe suite, excludes tests that need Things
+uv run pytest                           # isolated suite, never touches your Things
 uv run python -m pytest tests -m real   # real integration tests, Things 3 required
 uv run ruff check . && uv run ruff format .
 uv run python scripts/gen_tools_doc.py  # refresh the tool reference in docs/tools.md

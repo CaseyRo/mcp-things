@@ -18,7 +18,7 @@ welcome as code.
 
    ```bash
    uv sync
-   uv run pytest                                   # CI-safe; no Things needed
+   uv run pytest                                   # isolated; never touches your Things
    uv run ruff check . && uv run ruff format --check .
    ```
 

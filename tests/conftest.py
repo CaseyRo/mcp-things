@@ -1,25 +1,109 @@
 """Pytest configuration and shared fixtures for Things MCP tests."""
 
+import os
+import socket
 import subprocess
 import sys
+import tempfile
 import time
 import unittest.mock as mock
 import uuid
 from pathlib import Path
 from typing import Any
 
+import mcp.types as types
 import pytest
 
 # Add src to path for imports
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
-# Import settings first - pydantic-settings automatically loads .env
-# This ensures THINGS_AUTH_TOKEN is available for all modules
-from things_mcp.settings import get_settings
+# ============================================================================
+# Isolation from the live Things app
+# ============================================================================
 
-get_settings()  # Trigger settings load
+# Do not import things_mcp or things at the top of this file: they fix their
+# paths at import, so pytest_configure has to redirect HOME first.
 
-import mcp.types as types  # noqa: E402 - must load after settings
+_real_run = False
+
+
+def free_port() -> int:
+    """A free port on localhost, so no test talks to a running server."""
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def pytest_configure(config):
+    """Isolate every run except `-m real...`, which uses the live app as is."""
+    global _real_run
+    _real_run = config.option.markexpr.split()[:1] == ["real"]
+    if not _real_run:
+        _isolate(config)
+
+
+def pytest_runtest_setup(item):
+    """One run is either isolated or live, never both."""
+    is_real = item.get_closest_marker("real") is not None
+    if is_real and not _real_run:
+        pytest.skip("real tests need their own run: pytest tests -m real")
+    if _real_run and not is_real:
+        pytest.skip("a `-m real` run only runs real tests")
+
+
+def _isolate(config) -> None:
+    """Keep this process and its children off the live app, database and state."""
+    tmp = tempfile.TemporaryDirectory(prefix="mcp-things-tests-")
+    config.add_cleanup(tmp.cleanup)
+    home = Path(tmp.name)
+    env_file = home / ".env"
+    env_file.touch(mode=0o600)
+
+    # Child processes are out of reach of the guard below; they find these instead.
+    stand_ins = home / "bin"
+    stand_ins.mkdir()
+    for name in ("osascript", "open"):
+        (stand_ins / name).write_text("#!/bin/sh\nexit 1\n")
+        (stand_ins / name).chmod(0o755)
+
+    # The state folder and the Things database are both found through HOME.
+    os.environ.pop("THINGSDB", None)
+    os.environ.update(
+        HOME=str(home),
+        PATH=f"{stand_ins}{os.pathsep}{os.environ['PATH']}",
+        FASTMCP_ENV_FILE=os.devnull,
+        THINGS_MCP_API_KEY="tmcp_test-key",
+        THINGS_MCP_PORT=str(free_port()),
+    )
+
+    # Importing utils asks System Events whether Things runs.
+    not_running = subprocess.CompletedProcess([], 1, stdout="", stderr="")
+    with mock.patch("subprocess.run", return_value=not_running):
+        import things_mcp.utils
+    things_mcp.utils.app_state.last_check_time = 0  # no cached answer for tests
+
+    import things_mcp.auth
+    import things_mcp.config
+    from things_mcp.settings import Settings
+
+    Settings.model_config["env_file"] = None
+    things_mcp.auth._find_env_file = lambda: env_file
+    things_mcp.config._find_env_file = lambda: env_file
+
+    popen_init = subprocess.Popen.__init__
+
+    def guarded_init(self, args, *rest, **kwargs):
+        program = args if isinstance(args, (str, bytes, os.PathLike)) else args[0]
+        name = os.path.basename(os.fsdecode(program).split(" ")[0])
+        if name in ("osascript", "open"):
+            pytest.fail(
+                f"This test started `{name}`, which reaches the live Things app. "
+                "Mock the call, or mark the test `real`."
+            )
+        popen_init(self, args, *rest, **kwargs)
+
+    subprocess.Popen.__init__ = guarded_init
+
 
 # ============================================================================
 # Test helpers
@@ -214,7 +298,7 @@ def mock_url_scheme(monkeypatch):
 @pytest.fixture
 def mock_utils(monkeypatch):
     """Mock utility functions for unit tests."""
-    # Mock app_state (used by fast_server.py for checking Things availability)
+    # Mock app_state (checks whether Things runs)
     mock_app_state = mock.Mock()
     mock_app_state.update_app_state = mock.Mock(return_value=True)
     mock_app_state.wait_for_app_availability = mock.Mock(return_value=True)
@@ -229,7 +313,8 @@ def mock_utils(monkeypatch):
     mock_rate_limiter = mock.Mock()
     mock_rate_limiter.wait_if_needed = mock.Mock()
 
-    monkeypatch.setattr("things_mcp.fast_server.app_state", mock_app_state)
+    for module in ("fast_server", "tools_gtd_core", "tools_gtd_organize"):
+        monkeypatch.setattr(f"things_mcp.{module}.app_state", mock_app_state)
     monkeypatch.setattr("things_mcp.url_scheme.circuit_breaker", mock_circuit_breaker)
     monkeypatch.setattr("things_mcp.url_scheme.rate_limiter", mock_rate_limiter)
 
@@ -270,16 +355,19 @@ def things_available():
 
 
 @pytest.fixture(autouse=True)
-def skip_real_tests_if_unavailable(request, things_available):
+def skip_real_tests_if_unavailable(request):
     """Skip real integration tests if Things 3 is not available."""
-    if "real" in request.keywords and not things_available:
+    if "real" not in request.keywords:
+        return
+    request.getfixturevalue("cleanup_all_test_items_on_exit")
+    if not request.getfixturevalue("things_available"):
         pytest.skip("Things 3 is not available for real integration tests")
 
 
 @pytest.fixture(autouse=True)
 def instant_readback(request, monkeypatch):
     """One immediate read-back attempt after creates (CDI-1588) outside real tests,
-    so a dev Mac with a live Things DB doesn't wait out the poll window."""
+    so they don't wait out the poll window."""
     if "real" not in request.keywords:
         monkeypatch.setattr("things_mcp.reader.READBACK_DELAYS", (0,))
 
@@ -446,9 +534,11 @@ def test_data_tracker():
     tracker.cleanup()
 
 
-@pytest.fixture(scope="session", autouse=True)
+@pytest.fixture(scope="session")
 def cleanup_all_test_items_on_exit():
     """Session-scoped fixture to cleanup all test items at the end of the test session.
+
+    Requested by skip_real_tests_if_unavailable, so only for `real` tests.
 
     This ensures any leftover test data from previous runs or failed tests is cleaned up.
     """
@@ -481,11 +571,6 @@ def mcp_server_process():
     Only used for tests that require a real HTTP server (marked with @pytest.mark.real).
     Most tests should use mcp_test_client fixture instead.
     """
-    import os
-    import subprocess
-    import sys
-    from pathlib import Path
-
     # Use the entry point script at project root
     server_script = Path(__file__).parent.parent / "things_fast_server.py"
 
@@ -493,8 +578,8 @@ def mcp_server_process():
     original_transport = os.environ.get("THINGS_MCP_TRANSPORT")
     os.environ["THINGS_MCP_TRANSPORT"] = "streamable-http"
 
-    # Change to project root for proper imports
-    project_root = Path(__file__).parent.parent
+    # The server reads .env from its working directory
+    cwd = Path(__file__).parent.parent if _real_run else Path.home()
 
     try:
         process = subprocess.Popen(
@@ -502,7 +587,7 @@ def mcp_server_process():
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
-            cwd=str(project_root),
+            cwd=str(cwd),
             env=os.environ.copy(),
         )
         # Wait for server to start
@@ -540,6 +625,7 @@ async def mcp_client(mcp_server_process):
     import httpx
 
     from tests.mcp_client import create_mcp_client
+    from things_mcp.settings import get_settings
 
     # Wait and verify server is accessible
     settings = get_settings()

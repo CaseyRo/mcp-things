@@ -33,7 +33,7 @@ uv run ruff check .
 uv run ruff format .
 
 # Run tests
-uv run pytest                                    # Default: excludes `real` tests (CI-safe, what the `test` check runs)
+uv run pytest                                    # Default: excludes `real` tests; never touches the live app, database or state folder
 uv run python -m pytest tests -m real            # Real integration tests only
 uv run python -m pytest tests --cov=src/things_mcp --cov-report=term-missing  # With coverage
 ```
@@ -141,7 +141,8 @@ Drive the lifecycle with the user-scope OpenSpec skills: `/openspec-propose` (ne
 
 ## Testing Notes
 
-- Default run is CI-safe: `pytest tests` excludes `real` (addopts in pytest.ini)
+- Default run is isolated: `pytest tests` excludes `real` (addopts in pytest.ini), and `tests/conftest.py` moves HOME to a temp folder, ignores `.env`, and fails a test that starts `osascript` or `open`. Never import `things_mcp` at the top of `conftest.py`; its paths are fixed at import
+- `-m real` must start the marker expression; such a run uses the live app and runs only `real` tests
 - Markers: `unit`, `integration`, `real`, `slow`; real tests require Things 3 (local/deployment only, never in CI)
 - Real tests need Things 3 running + `THINGS_AUTH_TOKEN` in `.env`; test data uses `MCP-TEST-` prefix and auto-cleans
 - Results saved to `test-results/test-results.md` (plugin in conftest)

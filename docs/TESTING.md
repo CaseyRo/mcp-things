@@ -51,6 +51,8 @@ Defined in `pytest.ini`:
 
 **Default run:** `pytest tests` excludes `real` (via `addopts = -m "not real"`), so the default is CI-safe.
 
+**Isolation:** every run except `-m real` stays away from the live app, also on a Mac with Things 3 installed. Before `things_mcp` is imported, `tests/conftest.py` points HOME at a temporary folder (state folder, logs, database lookup), ignores `.env`, and picks a free port for test servers. A test that starts `osascript` or `open` fails with a message: mock the call, or mark the test `real`. One run is either isolated or live, so `real` tests are skipped unless the marker expression starts with `real`.
+
 ## When Tests Run
 
 ### Default (CI and pre-commit)
@@ -75,9 +77,7 @@ On `git commit`, when relevant files change:
 
 - **Real integration tests only:**  
   `uv run python -m pytest tests -m real`
-- **All tests including real:**  
-  Override the default marker so `real` is not excluded:  
-  `uv run python -m pytest tests -o addopts="-v --tb=short --strict-markers --asyncio-mode=auto"`
+- **All tests including real:** two runs, `uv run pytest` and then the command above.
 
 ## Running Tests
 

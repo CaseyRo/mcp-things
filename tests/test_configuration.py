@@ -13,8 +13,9 @@ from things_mcp.settings import Settings
 class TestConfiguration:
     """Test configuration management."""
 
-    def test_default_settings(self):
+    def test_default_settings(self, monkeypatch):
         """Default settings should be valid."""
+        monkeypatch.delenv("THINGS_MCP_PORT", raising=False)
         # Use Settings() directly to test model defaults, not get_settings()
         # which reads from .env and may have overridden values.
         settings = Settings(
