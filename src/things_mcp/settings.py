@@ -64,6 +64,20 @@ class Settings(BaseSettings):
         description="Server API key for bearer-token clients (auto-generated on first run if empty)",
     )
 
+    # Optional guest key: read-only, sees only items opened by the tag
+    things_mcp_guest_api_key: SecretStr = Field(
+        default=SecretStr(""),
+        description="Second API key for a guest organisation (empty = no guest)",
+    )
+    things_mcp_guest_org: str = Field(
+        default="",
+        description="Organisation name, carried as the guest token's scope",
+    )
+    things_mcp_guest_tag: str = Field(
+        default="",
+        description="Things tag that opens a to-do or project to the guest",
+    )
+
     # Debug settings
     things_mcp_debug: bool = Field(
         default=False,

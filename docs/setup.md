@@ -83,6 +83,9 @@ Settings come from environment variables or `.env` (see `.env.example`).
 | `THINGS_MCP_TRANSPORT` | `streamable-http` | Transport (the only supported value) |
 | `THINGS_AUTH_TOKEN` | empty | Things URL scheme token; required for write tools |
 | `THINGS_MCP_API_KEY` | auto-generated | Bearer token clients must send |
+| `THINGS_MCP_GUEST_API_KEY` | unset | Optional second key for a guest organisation (see [Guest key](../README.md#guest-key)) |
+| `THINGS_MCP_GUEST_ORG` | unset | The guest's organisation name; required with a guest key |
+| `THINGS_MCP_GUEST_TAG` | unset | Things tag that opens a to-do or project to the guest; required with a guest key |
 | `THINGS_MCP_PUBLIC_URL` | unset | Public HTTPS URL of the server, used as the auth base URL behind a proxy |
 | `THINGS_MCP_DEBUG` | `false` | Verbose console logging |
 | `THINGS_MCP_DISABLE_BACKGROUND_OSASCRIPT` | `false` | Bring Things to the foreground during AppleScript calls (debugging) |

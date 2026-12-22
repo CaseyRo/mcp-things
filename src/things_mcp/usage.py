@@ -2,7 +2,8 @@
 
 One JSON line per tool call on stderr (stdout would corrupt stdio transports):
     {"mcp_usage": 1, "ts": "...", "server": "siyuan", "tool": "get_block",
-     "duration_ms": 42, "outcome": "ok", "protocol": "2026-07-28"}
+     "duration_ms": 42, "outcome": "ok", "protocol": "2026-07-28", "caller": "owner"}
+"caller" is the first scope of the access token, "owner" without one.
 A failed call adds why: "error_type" (exception class) and "error" (first line,
 max 200 chars, secrets redacted; validation errors give field and type only).
 
@@ -23,6 +24,7 @@ import time
 from contextlib import suppress
 from datetime import datetime, timezone
 
+from fastmcp.server.dependencies import get_access_token
 from fastmcp.server.middleware import Middleware
 from pydantic import ValidationError
 
@@ -51,6 +53,16 @@ def describe(exc):
     return type(cause).__name__, _short(msg)
 
 
+def _caller():
+    """First scope of the request's token, not client_id: MultiAuth rewrites that one."""
+    try:
+        token = get_access_token()
+        scope = token.scopes[0] if token and token.scopes else "owner"
+    except Exception:  # the record is still written
+        return "unknown"
+    return "owner" if scope == "all" else scope  # some servers give the owner key the scope "all"
+
+
 def emit(server, tool, duration_ms, outcome, protocol=None, error_type=None, error=None):
     """Write one usage line to stderr. Never raises."""
     with suppress(Exception):  # telemetry never affects the call
@@ -64,6 +76,7 @@ def emit(server, tool, duration_ms, outcome, protocol=None, error_type=None, err
             "outcome": outcome,
             # Negotiated MCP era (e.g. 2026-07-28 vs 2025-06-18).
             "protocol": protocol,
+            "caller": _caller(),
         }
         if outcome == "error" and error_type:
             rec.update(error_type=error_type, error=error)

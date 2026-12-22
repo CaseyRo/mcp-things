@@ -13,6 +13,8 @@ import asyncio
 import logging
 from typing import Any
 
+from .guest import guest_filtered, is_guest, visible_item
+
 logger = logging.getLogger(__name__)
 
 _reader = None
@@ -60,8 +62,11 @@ def index_stale() -> bool:
 
     Lets read tools distinguish a genuine "not found" from "the index may be
     stale because something was just written". Best-effort; returns False on any
-    error so callers default to treating reads as authoritative.
+    error so callers default to treating reads as authoritative. A guest always
+    gets False: the owner's write activity is not theirs to see.
     """
+    if is_guest():
+        return False
     try:
         from .write_overlay import get_overlay
 
@@ -107,6 +112,7 @@ async def read_back(titles: list[str], since: float) -> dict[str, dict[str, Any]
     return found
 
 
+@guest_filtered
 def inbox() -> list[dict[str, Any]]:
     r = _get_sqlite_reader()
     if r:
@@ -118,6 +124,7 @@ def inbox() -> list[dict[str, Any]]:
     return _merge_overlay(rows, status="incomplete")
 
 
+@guest_filtered
 def today() -> list[dict[str, Any]]:
     r = _get_sqlite_reader()
     if r:
@@ -127,6 +134,7 @@ def today() -> list[dict[str, Any]]:
     return things.today()
 
 
+@guest_filtered
 def upcoming() -> list[dict[str, Any]]:
     r = _get_sqlite_reader()
     if r:
@@ -136,6 +144,7 @@ def upcoming() -> list[dict[str, Any]]:
     return things.upcoming()
 
 
+@guest_filtered
 def anytime() -> list[dict[str, Any]]:
     r = _get_sqlite_reader()
     if r:
@@ -145,6 +154,7 @@ def anytime() -> list[dict[str, Any]]:
     return things.anytime()
 
 
+@guest_filtered
 def someday() -> list[dict[str, Any]]:
     r = _get_sqlite_reader()
     if r:
@@ -159,7 +169,13 @@ def _each_status(fn, status: list[str], **kwargs) -> list[dict[str, Any]]:
     return [row for s in status for row in fn(status=s, **kwargs)]
 
 
+@guest_filtered
 def todos(**kwargs) -> list[dict[str, Any]]:
+    if is_guest() and kwargs.get("tag") is not None:
+        # Filter on the blanked rows: things-py errors on an unknown tag, so a
+        # hidden tag would answer differently from a missing one.
+        tag = kwargs.pop("tag")
+        return [t for t in todos(**kwargs) if tag in (t.get("tags") or [])]
     if isinstance(kwargs.get("status"), list):
         return _each_status(todos, **kwargs)
     r = _get_sqlite_reader()
@@ -181,6 +197,7 @@ def todos(**kwargs) -> list[dict[str, Any]]:
     return _merge_overlay(rows, status=status)
 
 
+@guest_filtered
 def projects(**kwargs) -> list[dict[str, Any]]:
     if isinstance(kwargs.get("status"), list):
         return _each_status(projects, **kwargs)
@@ -192,6 +209,7 @@ def projects(**kwargs) -> list[dict[str, Any]]:
     return things.projects(**kwargs)
 
 
+@guest_filtered
 def areas() -> list[dict[str, Any]]:
     r = _get_sqlite_reader()
     if r:
@@ -201,6 +219,7 @@ def areas() -> list[dict[str, Any]]:
     return things.areas()
 
 
+@guest_filtered
 def tags() -> list[dict[str, Any]]:
     r = _get_sqlite_reader()
     if r:
@@ -210,6 +229,7 @@ def tags() -> list[dict[str, Any]]:
     return things.tags()
 
 
+@guest_filtered
 def search(query: str, status: str | list[str] = "incomplete") -> list[dict[str, Any]]:
     if isinstance(status, list):
         return [row for s in status for row in search(query, s)]
@@ -220,6 +240,14 @@ def search(query: str, status: str | list[str] = "incomplete") -> list[dict[str,
         import things
 
         rows = things.search(query, status=status)
+    if is_guest():
+        # The query also matches the area title, which would reveal a hidden area.
+        rows = [
+            r
+            for r in rows
+            if query.lower()
+            in f"{r.get('title') or ''}\n{r.get('notes') or ''}".lower()
+        ]
     return _merge_overlay(rows, query=query, status=status)
 
 
@@ -228,9 +256,10 @@ def get(uuid: str) -> dict[str, Any] | None:
     """Get a single item by UUID — always uses things-py (not worth caching)."""
     import things
 
-    return things.get(uuid)
+    return visible_item(things.get(uuid))
 
 
+@guest_filtered
 def last(period: str, **kwargs) -> list[dict[str, Any]]:
     """Get recently modified items — uses things-py."""
     import things
@@ -239,12 +268,16 @@ def last(period: str, **kwargs) -> list[dict[str, Any]]:
 
 
 def checklist_items(task_uuid: str) -> list[dict[str, Any]]:
-    """Get checklist items for a task — uses things-py."""
+    """Get checklist items for a task — uses things-py.
+
+    Not guest-filtered: pass the uuid of a row another read here returned.
+    """
     import things
 
     return things.checklist_items(task_uuid)
 
 
+@guest_filtered
 def trash() -> list[dict[str, Any]]:
     """Get trashed items — uses things-py."""
     import things
@@ -252,6 +285,7 @@ def trash() -> list[dict[str, Any]]:
     return things.trash()
 
 
+@guest_filtered
 def logbook_with_notes(fragment: str) -> list[dict[str, Any]]:
     """Completed to-dos whose notes contain ``fragment`` (repeat sweep, CDI-2076)."""
     r = _get_sqlite_reader()
@@ -272,6 +306,7 @@ def is_native_repeat(uuid: str) -> bool:
     return bool(r and r.is_native_repeat(uuid))
 
 
+@guest_filtered
 def logbook() -> list[dict[str, Any]]:
     """Get logbook items — uses things-py."""
     import things

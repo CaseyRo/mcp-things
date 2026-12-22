@@ -18,6 +18,7 @@ from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 from fastmcp.server.middleware import Middleware
 
+from .guest import GuestMiddleware
 from .logging_config import get_logger
 from .settings import get_settings
 from .usage import UsageMiddleware
@@ -493,5 +494,9 @@ def create_mcp_server() -> FastMCP:
 
     # Usage telemetry: one JSON line per tool call on stderr.
     server.add_middleware(UsageMiddleware("things"))
+
+    # Guest key: only components tagged "guest". Innermost, so refusals are logged.
+    if settings.things_mcp_guest_api_key.get_secret_value().strip():
+        server.add_middleware(GuestMiddleware())
 
     return server

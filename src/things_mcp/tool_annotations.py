@@ -152,15 +152,17 @@ TOOL_ANNOTATIONS: dict[str, types.ToolAnnotations] = {
 # ---------------------------------------------------------------------------
 # Coarse capability tags per tool. `read` = no mutation, `write` = mutates,
 # `destructive` = irreversible-ish mutation (always paired with `write`).
+# `guest` = also open to the guest key; its reads must go through guest.visible().
 # ---------------------------------------------------------------------------
 
 _READ: set[str] = {"read"}
+_GUEST_READ: set[str] = {"read", "guest"}
 _WRITE: set[str] = {"write"}
 _DESTRUCTIVE: set[str] = {"write", "destructive"}
 
 TOOL_TAGS: dict[str, set[str]] = {
     # === GTD Engage Tools ===
-    "get-tasks": set(_READ),
+    "get-tasks": set(_GUEST_READ),
     "focus-mode": set(_READ),
     "complete-task": set(_WRITE),
     # === GTD Capture Tools ===
@@ -183,10 +185,10 @@ TOOL_TAGS: dict[str, set[str]] = {
     "daily-review": set(_READ),
     "weekly-review": set(_READ),
     # === Utility Tools ===
-    "search-tasks": set(_READ),
-    "get-projects": set(_READ),
+    "search-tasks": set(_GUEST_READ),
+    "get-projects": set(_GUEST_READ),
     "get-areas": set(_READ),
-    "get-project": set(_READ),
+    "get-project": set(_GUEST_READ),
     "get-area": set(_READ),
     "get-tags": set(_READ),
     "show-in-app": set(_READ),
