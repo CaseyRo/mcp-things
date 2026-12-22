@@ -11,6 +11,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.conftest import free_port
+
 try:
     import httpx
 except ImportError:
@@ -24,18 +26,18 @@ class TestServerStartup:
 
     @pytest.fixture
     def server_process(self):
-        """Start server in background for testing (port 8010 to avoid conflict with mcp_server_process)."""
+        """Start server in background on its own port (mcp_server_process has another)."""
         import os
 
-        project_root = Path(__file__).parent.parent
+        self.port = free_port()
         env = os.environ.copy()
-        env["THINGS_MCP_PORT"] = "8010"
+        env["THINGS_MCP_PORT"] = str(self.port)
         process = subprocess.Popen(
             [sys.executable, "-m", "things_mcp.things_fast_server"],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
-            cwd=str(project_root),
+            cwd=str(Path.home()),  # the test home: the server reads .env from here
             env=env,
         )
         # Wait for server to start
@@ -60,7 +62,7 @@ class TestServerStartup:
     @pytest.mark.skipif(httpx is None, reason="httpx not installed")
     def test_streamable_http_endpoint_responds(self, server_process):
         """Streamable-HTTP endpoint should respond to requests."""
-        url = "http://127.0.0.1:8010/mcp"
+        url = f"http://127.0.0.1:{self.port}/mcp"
 
         time.sleep(1)
 
