@@ -1,5 +1,7 @@
 """Tests for tag handler module."""
 
+import logging
+import subprocess
 from unittest import mock
 
 import pytest
@@ -8,15 +10,61 @@ from fastmcp.exceptions import ToolError
 from things_mcp.tag_handler import ensure_tags_exist, get_existing_tags
 
 
+@pytest.fixture
+def osascript(monkeypatch):
+    """Stand in for the osascript process, so the real bridge handles its output."""
+
+    def _set(stdout="", returncode=0):
+        run = mock.Mock(
+            return_value=subprocess.CompletedProcess(
+                ["osascript"], returncode, stdout=stdout, stderr=""
+            )
+        )
+        monkeypatch.setattr("things_mcp.applescript_bridge.subprocess.run", run)
+        return run
+
+    return _set
+
+
 class TestEnsureTagsExist:
-    def test_empty_list_returns_true(self):
-        assert ensure_tags_exist([]) is True
+    def test_empty_list_returns_true(self, osascript, caplog):
+        run = osascript()
+        with caplog.at_level(logging.INFO):
+            assert ensure_tags_exist([]) is True
+        run.assert_not_called()
+        assert not caplog.records
+
+    def test_success_logs_no_error(self, osascript, caplog):
+        # osascript prints an empty list as a bare newline
+        osascript(stdout="\n")
+        with caplog.at_level(logging.INFO):
+            assert ensure_tags_exist(["alpha", "beta"]) is True
+        assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+        assert "alpha" not in caplog.text
+
+    def test_tag_not_created_logs_count_and_reason(self, osascript, caplog):
+        run = osascript(stdout="-1728, -10000\n")
+        assert ensure_tags_exist(["alpha", "beta", "gamma"]) is False
+        errors = [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
+        assert errors == [
+            "Failed to create 2 of 3 tag(s): AppleScript error -1728, -10000"
+        ]
+        # The script must hand a failed create back, not swallow it
+        script = run.call_args.kwargs["input"]
+        assert script.count("set end of failed to errNum") == 3
+        assert script.endswith("  return failed\nend tell")
+
+    def test_script_failure_logs_count(self, osascript, caplog):
+        osascript(returncode=1)
+        assert ensure_tags_exist(["alpha", "beta"]) is False
+        assert "Failed to check 2 tag(s): AppleScript failed" in caplog.text
+        assert "alpha" not in caplog.text
 
     def test_none_returns_true(self):
         assert ensure_tags_exist(None) is True
 
     def test_calls_applescript(self, monkeypatch):
-        mock_run = mock.Mock(return_value="ok")
+        mock_run = mock.Mock(return_value="")
         monkeypatch.setattr("things_mcp.tag_handler.run_applescript", mock_run)
         result = ensure_tags_exist(["@computer", "work"])
         assert result is True
@@ -24,13 +72,6 @@ class TestEnsureTagsExist:
         script = mock_run.call_args[0][0]
         assert '"@computer"' in script
         assert '"work"' in script
-
-    def test_applescript_failure_returns_false(self, monkeypatch):
-        monkeypatch.setattr(
-            "things_mcp.tag_handler.run_applescript", mock.Mock(return_value=None)
-        )
-        # Empty string is falsy, so run_applescript returning "" returns False
-        assert ensure_tags_exist(["tag1"]) is False
 
     def test_exception_returns_false(self, monkeypatch):
         monkeypatch.setattr(
@@ -44,7 +85,7 @@ class TestEnsureTagsExist:
             ensure_tags_exist(['bad"tag'])
 
     def test_escapes_quotes_in_script(self, monkeypatch):
-        mock_run = mock.Mock(return_value="ok")
+        mock_run = mock.Mock(return_value="")
         monkeypatch.setattr("things_mcp.tag_handler.run_applescript", mock_run)
         # Tag with special AppleScript chars (but valid per our regex)
         ensure_tags_exist(["my_tag"])

@@ -30,7 +30,7 @@ def ensure_tags_exist(tags: list[str]) -> bool:
 
     try:
         # Build AppleScript to check and create tags
-        script_lines = ['tell application "Things3"']
+        script_lines = ['tell application "Things3"', "  set failed to {}"]
 
         for tag in tags:
             # Escape quotes using AppleScript convention (doubled quotes)
@@ -51,29 +51,36 @@ def ensure_tags_exist(tags: list[str]) -> bool:
                     "    try",
                     "      make new tag with properties {name:tagName}",
                     '      log "Created tag: " & tagName',
-                    "    on error",
-                    '      log "Failed to create tag: " & tagName',
+                    "    on error number errNum",
+                    "      set end of failed to errNum",
                     "    end try",
                     "  end if",
                 ]
             )
 
-        script_lines.append("end tell")
+        script_lines.extend(["  return failed", "end tell"])
         script = "\n".join(script_lines)
 
         # Execute the AppleScript using run_applescript for background execution support
         # Note: 'without activating' will be automatically added by run_applescript()
         result = run_applescript(script)
 
-        if not result:
-            logger.error("Failed to ensure tags exist")
+        # "" is success: the script returns only the error numbers of failed tags
+        if result is False:
+            logger.error(f"Failed to check {len(tags)} tag(s): AppleScript failed")
+            return False
+        if result:
+            logger.error(
+                f"Failed to create {len(result.split(','))} of {len(tags)} tag(s): "
+                f"AppleScript error {result}"
+            )
             return False
 
-        logger.info(f"Ensured tags exist: {', '.join(tags)}")
+        logger.info(f"Ensured {len(tags)} tag(s) exist")
         return True
 
     except Exception as e:
-        logger.error(f"Error ensuring tags exist: {e!s}")
+        logger.error(f"Failed to check {len(tags)} tag(s): {type(e).__name__}")
         return False
 
 
