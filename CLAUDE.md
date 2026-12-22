@@ -55,6 +55,7 @@ src/things_mcp/
 ├── triage_tracker.py        # Triage action tracking, categorization, trend analysis
 ├── dashboard.html           # GTD Health Dashboard (currently disabled)
 ├── auth.py                  # Bearer token auth (BearerTokenVerifier via FastMCP TokenVerifier)
+├── guest.py                 # Guest key: which components and rows it may see (deny by default)
 ├── input_validation.py      # Input validation (tag names, show-in-app IDs, name/notes length, UUID format)
 ├── url_scheme.py            # Things URL scheme builders + execution (things:///)
 ├── applescript_bridge.py    # AppleScript execution (run_applescript())
@@ -92,6 +93,7 @@ src/things_mcp/
 - **Caching**: Use `@cached(ttl=CACHE_TTL.get("operation", 30))` for read operations
 - **Logging**: Use `get_logger(__name__)`, redact sensitive data (never log task titles/notes)
 - **Tags**: Call `ensure_tags_exist(tags)` before using tags in write operations
+- **Guest key** (`guest.py`): the owner's token has no scopes, a guest's carries `THINGS_MCP_GUEST_ORG`. A guest reaches only components tagged `guest` (`TOOL_TAGS`), so a new one stays closed. Before you tag a tool `guest`, make sure every row it reads comes through `reader.py`, or wrap a direct `things.*` call in `guest.visible()` / `visible_item()`; filter before counting or paging.
 - **Batch tools**: Use `bulk-*` prefix for N-item versions of singular tools. Use Pydantic models for typed input schemas (e.g., `CaptureItem`, `TriageDecision`). Validate UUIDs with `validate_uuid_list()` from `input_validation.py`. Return `BulkResult` via `bulk_result(...)` with per-item `succeeded_ids` / `failed_ids` / `errors`.
 
 ### Domain models (`models.py`)
@@ -106,6 +108,9 @@ THINGS_MCP_PORT=8009         # Server port
 THINGS_MCP_TRANSPORT=streamable-http  # Transport: "streamable-http" (default, SSE removed)
 THINGS_AUTH_TOKEN=your-token     # REQUIRED: Get from Things → Settings → General → Enable Things URLs
 THINGS_MCP_API_KEY=tmcp_xxx      # Server API key for bearer-token clients (auto-generated on first run)
+THINGS_MCP_GUEST_API_KEY=        # Optional second key for a guest organisation (unset = no guest)
+THINGS_MCP_GUEST_ORG=            # The guest token's scope; required with a guest key
+THINGS_MCP_GUEST_TAG=            # Things tag that opens an item to the guest; required with a guest key
 THINGS_MCP_DEBUG=false           # Enable verbose debug logging to console (default: INFO only)
 THINGS_MCP_DISABLE_BACKGROUND_OSASCRIPT=1  # Debug: show Things in foreground
 THINGS_MCP_PUBLIC_URL=           # Public HTTPS URL used as the auth base_url (default: http://host:port)

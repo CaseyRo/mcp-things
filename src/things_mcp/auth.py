@@ -2,7 +2,8 @@
 
 Uses FastMCP's TokenVerifier to require a static bearer token (API key)
 on all /mcp requests. The key is read from THINGS_MCP_API_KEY and
-auto-generated on first startup if not set.
+auto-generated on first startup if not set. THINGS_MCP_GUEST_API_KEY adds an
+optional second key with limited access (see guest.py).
 
 Dashboard routes are unauthenticated (they live outside the MCP mount).
 """
@@ -23,11 +24,19 @@ _KEY_PREFIX = "tmcp_"
 
 
 class BearerTokenVerifier(TokenVerifier):
-    """Verify a static bearer token (API key) using timing-safe comparison."""
+    """Verify a static bearer token (API key) using timing-safe comparison.
 
-    def __init__(self, api_key: str, **kwargs):
+    The owner's token has no scopes. The optional guest key's token carries the
+    organisation as its scope, which is what ``guest.is_guest`` looks at.
+    """
+
+    def __init__(
+        self, api_key: str, guest_key: str = "", guest_org: str = "", **kwargs
+    ):
         super().__init__(**kwargs)
         self._api_key = api_key
+        self._guest_key = guest_key
+        self._guest_org = guest_org
 
     async def verify_token(self, token: str) -> AccessToken | None:
         if hmac.compare_digest(token, self._api_key):
@@ -35,6 +44,12 @@ class BearerTokenVerifier(TokenVerifier):
                 token=token,
                 client_id="bearer",
                 scopes=[],
+            )
+        if self._guest_key and hmac.compare_digest(token, self._guest_key):
+            return AccessToken(
+                token=token,
+                client_id="guest",
+                scopes=[self._guest_org],
             )
         return None
 
@@ -125,5 +140,26 @@ def ensure_api_key() -> str:
 
 
 def create_auth(api_key: str, base_url: str | None = None) -> BearerTokenVerifier:
-    """Create the bearer token auth provider for the MCP server."""
-    return BearerTokenVerifier(api_key=api_key, base_url=base_url)
+    """Create the bearer token auth provider for the MCP server.
+
+    Raises:
+        ValueError: when a guest key is set but not safe to serve.
+    """
+    from .settings import get_settings
+
+    settings = get_settings()
+    guest_key = settings.things_mcp_guest_api_key.get_secret_value().strip()
+    guest_org = settings.things_mcp_guest_org.strip()
+    if guest_key:
+        if guest_key == api_key.strip():
+            raise ValueError(
+                "THINGS_MCP_GUEST_API_KEY must differ from THINGS_MCP_API_KEY"
+            )
+        if not guest_org or not settings.things_mcp_guest_tag.strip():
+            raise ValueError(
+                "THINGS_MCP_GUEST_API_KEY needs THINGS_MCP_GUEST_ORG and "
+                "THINGS_MCP_GUEST_TAG"
+            )
+    return BearerTokenVerifier(
+        api_key=api_key, guest_key=guest_key, guest_org=guest_org, base_url=base_url
+    )

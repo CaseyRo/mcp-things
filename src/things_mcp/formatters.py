@@ -17,6 +17,7 @@ from typing import Any
 
 import things
 
+from .guest import visible, visible_item
 from .repeat import rule_in
 
 logger = logging.getLogger(__name__)
@@ -32,7 +33,7 @@ def _resolve_title(uuid: str | None) -> str | None:
     if not uuid:
         return None
     try:
-        item = things.get(uuid)
+        item = visible_item(things.get(uuid))
         if item:
             return item.get("title")
     except Exception:
@@ -42,9 +43,13 @@ def _resolve_title(uuid: str | None) -> str | None:
 
 def _by_status(fn, statuses: list[str] | None, **kwargs) -> list[dict[str, Any]]:
     """Call a things-py lister once per status (it filters on one at a time)."""
-    return [
-        row for s in statuses or ["incomplete"] for row in fn(status=s, **kwargs) or []
-    ]
+    return visible(
+        [
+            row
+            for s in statuses or ["incomplete"]
+            for row in fn(status=s, **kwargs) or []
+        ]
+    )
 
 
 def _normalise_checklist(raw: Any) -> list[dict[str, Any]]:

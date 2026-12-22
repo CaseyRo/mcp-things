@@ -13,6 +13,8 @@ from functools import wraps
 from threading import Lock
 from typing import Any
 
+from .guest import is_guest
+
 logger = logging.getLogger(__name__)
 
 
@@ -180,6 +182,10 @@ def cached(ttl: int | None = None, invalidate_on: list | None = None):
     def decorator(func: Callable) -> Callable:
         @wraps(func)
         def wrapper(*args, **kwargs):
+            # Entries are the owner's rows: a guest neither reads nor fills them
+            if is_guest():
+                return func(*args, **kwargs)
+
             # Create operation name from function
             operation = func.__name__
 

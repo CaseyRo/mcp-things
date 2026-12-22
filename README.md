@@ -44,6 +44,9 @@ Settings come from environment variables or `.env` (see `.env.example`).
 | `THINGS_MCP_TRANSPORT` | `streamable-http` | Transport (the only supported value) |
 | `THINGS_AUTH_TOKEN` | empty | Things URL scheme token; required for write tools |
 | `THINGS_MCP_API_KEY` | auto-generated | Bearer token clients must send |
+| `THINGS_MCP_GUEST_API_KEY` | unset | Optional second key for a guest organisation (see [Guest key](#guest-key)) |
+| `THINGS_MCP_GUEST_ORG` | unset | The guest's organisation name; required with a guest key |
+| `THINGS_MCP_GUEST_TAG` | unset | Things tag that opens a to-do or project to the guest; required with a guest key |
 | `THINGS_MCP_PUBLIC_URL` | unset | Public HTTPS URL of the server, used as the auth base URL behind a proxy |
 | `THINGS_MCP_DEBUG` | `false` | Verbose console logging |
 | `THINGS_MCP_DISABLE_BACKGROUND_OSASCRIPT` | `false` | Bring Things to the foreground during AppleScript calls (debugging) |
@@ -52,6 +55,15 @@ Settings come from environment variables or `.env` (see `.env.example`).
 | `THINGSDB` | auto-detected | Path to the Things SQLite database |
 
 Every MCP request needs `Authorization: Bearer <THINGS_MCP_API_KEY>`. The key is generated on first start and saved to `.env`; only `/health` and `/healthz` are open.
+
+### Guest key
+
+Set `THINGS_MCP_GUEST_API_KEY`, `THINGS_MCP_GUEST_ORG` and `THINGS_MCP_GUEST_TAG` to let someone else read a part of your Things. Without a guest key nothing changes. The server refuses to start when the guest key equals `THINGS_MCP_API_KEY`, or when the organisation or tag is empty.
+
+- **Tools:** `get-tasks`, `search-tasks`, `get-projects` and `get-project`. No other tool, resource or prompt is listed or usable.
+- **Items:** a to-do or project that carries the tag, and every to-do in a project that carries it, also under a heading. Tagging an area opens nothing. The tag title must match exactly; upper and lower case do not matter.
+- **Hidden names:** areas, other tags and untagged projects are left empty on the items a guest sees. A hidden item gets the same answer as one that does not exist.
+- **Notes and checklists** of a visible item are shown in full, so check them before you tag.
 
 ## Why GTD-native tools
 

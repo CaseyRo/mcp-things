@@ -1,11 +1,14 @@
 """Name-to-UUID resolution for Things projects and areas.
 
 Shared by tools_utility.py (read tools) and tools_gtd_organize.py (write tools).
-Depends only on `things` (third-party) and `ToolError` (FastMCP) — no tool-module imports.
+Depends only on `things` (third-party), `ToolError` (FastMCP) and the guest
+filter — no tool-module imports.
 """
 
 import things
 from fastmcp.exceptions import ToolError
+
+from .guest import visible, visible_item
 
 
 def resolve_list_id(name_or_uuid: str, list_type: str) -> str:
@@ -22,12 +25,12 @@ def resolve_list_id(name_or_uuid: str, list_type: str) -> str:
         ToolError if not found or ambiguous
     """
     # If it looks like a UUID, try direct lookup first
-    item = things.get(name_or_uuid)
+    item = visible_item(things.get(name_or_uuid))
     if item:
         return name_or_uuid
 
     # Search by name
-    items = things.projects() if list_type == "project" else things.areas()
+    items = visible(things.projects() if list_type == "project" else things.areas())
 
     matches = [
         i for i in (items or []) if i.get("title", "").lower() == name_or_uuid.lower()
@@ -61,12 +64,12 @@ def resolve_item(name_or_uuid: str, item_type: str) -> dict:
         ToolError if not found; returns disambiguation string if ambiguous
     """
     # Try direct UUID lookup
-    item = things.get(name_or_uuid)
+    item = visible_item(things.get(name_or_uuid))
     if item:
         return item
 
     # Search by name
-    items = things.projects() if item_type == "project" else things.areas()
+    items = visible(things.projects() if item_type == "project" else things.areas())
 
     matches = [
         i for i in (items or []) if i.get("title", "").lower() == name_or_uuid.lower()
