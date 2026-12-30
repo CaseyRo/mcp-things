@@ -256,7 +256,6 @@ def sweep(state_file: Path = STATE_FILE) -> list[dict[str, Any]]:
     Returns the ``add_todo`` kwargs of each occurrence created.
     """
     from . import reader as db
-    from .cache import invalidate_caches_for
     from .url_scheme import add_todo, execute_url
 
     with _lock:
@@ -299,7 +298,6 @@ def sweep(state_file: Path = STATE_FILE) -> list[dict[str, Any]]:
                 _save(state_file, state)
 
         if created:
-            invalidate_caches_for(["get-tasks", "get-today", "get-upcoming"])
             logger.info("Repeat sweep created %d next occurrence(s)", len(created))
         return created
 

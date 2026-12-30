@@ -84,6 +84,9 @@ class TestEnsureTagsExist:
         script = mock_run.call_args[0][0]
         assert '"@computer"' in script
         assert '"work"' in script
+        # One question per tag, instead of reading the name of every tag in Things
+        assert script.count("exists tag tagName") == 2
+        assert "repeat" not in script
 
     def test_exception_returns_false(self, monkeypatch):
         monkeypatch.setattr(

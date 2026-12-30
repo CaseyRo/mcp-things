@@ -1,6 +1,8 @@
-"""Tests for utils module - CircuitBreaker, RateLimiter, DeadLetterQueue."""
+"""Tests for utils module - CircuitBreaker, RateLimiter, app checks, DeadLetterQueue."""
 
+import subprocess
 import time
+from unittest import mock
 
 import pytest
 
@@ -159,6 +161,56 @@ class TestRateLimiter:
         result = my_function()
         assert result == "done"
         assert call_count == 1
+
+
+class TestAppChecks:
+    """One write asks once whether Things runs, and a hung Things cannot block it."""
+
+    def test_a_slow_check_is_still_fresh_when_it_returns(self, monkeypatch):
+        from things_mcp import utils
+
+        clock = [1000.0]
+
+        def slow_check():
+            clock[0] += 20
+            return True
+
+        check = mock.Mock(side_effect=slow_check)
+        monkeypatch.setattr(utils, "is_things_running", check)
+        monkeypatch.setattr(utils.time, "time", lambda: clock[0])
+        state = utils.ThingsAppState()
+        assert state.update_app_state() is True
+        check.assert_called_once()
+
+    def test_execute_url_uses_the_check_the_tool_just_made(self, monkeypatch):
+        from things_mcp import url_scheme, utils
+
+        check = mock.Mock(return_value=True)
+        monkeypatch.setattr(utils, "is_things_running", check)
+        monkeypatch.setattr(url_scheme, "is_things_running", check)
+        monkeypatch.setattr(utils.app_state, "last_check_time", 0)
+        monkeypatch.setattr(url_scheme, "rate_limiter", mock.Mock())
+        monkeypatch.setattr(url_scheme.time, "sleep", lambda _s: None)
+        opened = mock.Mock(return_value=True)
+        monkeypatch.setattr(url_scheme, "_open_url_background", opened)
+
+        assert utils.app_state.update_app_state()  # what a write tool does first
+        assert url_scheme.execute_url("things:///update?id=x")
+        opened.assert_called_once()
+        check.assert_called_once()
+
+    @pytest.mark.parametrize("hangs_at", [1, 2])
+    def test_a_hung_check_ends(self, monkeypatch, hangs_at):
+        from things_mcp import utils
+
+        answers = [subprocess.CompletedProcess([], 0, stdout="true", stderr="")] * 2
+        answers[hangs_at - 1] = subprocess.TimeoutExpired("osascript", 15)
+        run = mock.Mock(side_effect=answers)
+        monkeypatch.setattr(subprocess, "run", run)
+        monkeypatch.setattr(utils.platform, "system", lambda: "Darwin")
+        assert utils.is_things_running() is False
+        assert run.call_count == hangs_at
+        assert run.call_args.kwargs["timeout"] == utils.PING_TIMEOUT
 
 
 class TestDeadLetterQueue:

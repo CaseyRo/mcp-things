@@ -20,7 +20,6 @@ import signal
 import sys
 from datetime import UTC
 
-from .cache import get_cache_stats
 from .client_compat import (
     get_streamable_http_middleware,
 )
@@ -67,7 +66,7 @@ mcp = create_mcp_server()
 register_gtd_core_tools(mcp)  # Engage, Capture, Clarify
 register_gtd_organize_tools(mcp)  # Organize
 register_gtd_reflect_tools(mcp)  # Reflect
-register_utility_tools(mcp)  # Utility (search, list, show, cache)
+register_utility_tools(mcp)  # Utility (search, list, show)
 register_batch_tools(mcp)  # Batch (bulk-capture, bulk-complete, etc.)
 
 # Register ambient GTD-state resources and guided-workflow prompts
@@ -80,7 +79,6 @@ def _print_shutdown_summary():
     import re
 
     stats = server_stats.get_summary()
-    cache_stats = get_cache_stats()
 
     # ANSI color codes
     RESET = "\033[0m"
@@ -90,7 +88,6 @@ def _print_shutdown_summary():
     GREEN = "\033[32m"
     YELLOW = "\033[33m"
     MAGENTA = "\033[35m"
-    BLUE = "\033[34m"
     WHITE = "\033[97m"
     RED = "\033[31m"
 
@@ -171,19 +168,6 @@ def _print_shutdown_summary():
                 )
             )
         print(row(""))
-
-    # Cache stats
-    print(row(f"  {BOLD}{BLUE}CACHE PERFORMANCE{RESET}"))
-    print(row(""))
-    hit_rate_num = float(cache_stats["hit_rate"].replace("%", ""))
-    hit_color = GREEN if hit_rate_num >= 50 else YELLOW if hit_rate_num >= 25 else RED
-    cache_detail = f"({cache_stats['hits']} hits / {cache_stats['misses']} misses)"
-    print(
-        row(
-            f"    {DIM}Hit rate{RESET}  {hit_color}{BOLD}{cache_stats['hit_rate']:>6}{RESET}  {DIM}{cache_detail}{RESET}"
-        )
-    )
-    print(row(""))
 
     # Divider
     print(row(f"{DIM}{hline('·')}{RESET}"))

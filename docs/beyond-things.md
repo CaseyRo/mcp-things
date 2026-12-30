@@ -6,7 +6,7 @@ handed to agents, and where they report back.
 
 ## Clients and automations
 
-Anything that speaks MCP can use the same 32 tools:
+Anything that speaks MCP can use the same 31 tools:
 
 - **Claude Desktop and Claude Code** in conversation: capture, reviews, "what should I do now".
 - **n8n and Node-RED** on a schedule: a morning digest, an inbox count on a dashboard, a nudge

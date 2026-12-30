@@ -110,7 +110,6 @@ get_projects = _get_tool_fn("get-projects")
 get_areas = _get_tool_fn("get-areas")
 get_tags = _get_tool_fn("get-tags")
 show_in_app = _get_tool_fn("show-in-app")
-get_cache_stats = _get_tool_fn("get-cache-stats")
 
 
 # ============================================================================
@@ -581,15 +580,6 @@ async def phase3_utility():
         record("utility", "show-in-app (today)", passed, result)
     except Exception as e:
         record("utility", "show-in-app", False, str(e))
-
-    # get-cache-stats
-    print("\n--- get-cache-stats ---")
-    try:
-        result = await get_cache_stats()
-        passed = "Cache Statistics" in result
-        record("utility", "get-cache-stats", passed, result)
-    except Exception as e:
-        record("utility", "get-cache-stats", False, str(e))
 
 
 # ============================================================================

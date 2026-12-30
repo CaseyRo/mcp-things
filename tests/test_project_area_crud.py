@@ -16,6 +16,7 @@ from tests.conftest import (
     create_mock_todo,
     tool_text,
 )
+from things_mcp.applescript_bridge import AppleScriptTimeout
 
 # ============================================================================
 # Helpers
@@ -237,6 +238,13 @@ class TestModifyArea:
         # Verify UUID-based lookup in AppleScript
         call_args = self.mock_applescript.call_args[0][0]
         assert 'whose id is "a1"' in call_args
+
+    @pytest.mark.asyncio
+    async def test_cut_off_script_is_not_reported_as_failed(self):
+        self.things.get.return_value = create_mock_area(uuid_str="a1", title="Old")
+        self.mock_applescript.side_effect = AppleScriptTimeout("may have been made")
+        with pytest.raises(ToolError, match="may have been made"):
+            await self.modify_area(name_or_uuid="a1", new_name="New")
 
     @pytest.mark.asyncio
     async def test_duplicate_name_guard(self):

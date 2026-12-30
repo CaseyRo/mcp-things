@@ -1,6 +1,6 @@
 """Contract tests for ToolAnnotations, titles, and capability tags.
 
-Deepening pass (KIND=annotations): every one of the 32 tools must carry
+Deepening pass (KIND=annotations): every one of the 31 tools must carry
 
 - a populated, human-friendly ``annotations.title``
 - semantically correct behavior hints (readOnly / destructive / idempotent /
@@ -23,7 +23,7 @@ from things_mcp.tool_annotations import (
     tags_for,
 )
 
-EXPECTED_TOOL_COUNT = 32
+EXPECTED_TOOL_COUNT = 31
 
 # Tools that perform irreversible-ish mutations (delete / cancel / merge).
 # complete-task is intentionally NOT here: completing is reversible in Things 3.
@@ -43,7 +43,6 @@ READ_ONLY_TOOLS = {
     "get-area",
     "get-tags",
     "show-in-app",
-    "get-cache-stats",
     "triage-insights",
 }
 
@@ -151,6 +150,15 @@ async def test_write_tools_never_read_only():
         if "write" in tool.tags and tool.annotations.read_only_hint is True
     ]
     assert not offenders, f"Write tools wrongly marked readOnly: {offenders}"
+
+
+@pytest.mark.asyncio
+async def test_time_limits_leave_room_for_a_slow_answer():
+    """fastmcp throws a late answer away; reads were measured at up to 45 s."""
+    tools = await _tools_by_name()
+    for name, tool in tools.items():
+        least = 45 if name in READ_ONLY_TOOLS else 50
+        assert least <= tool.timeout <= 60, f"{name}: {tool.timeout}s"
 
 
 # ---------------------------------------------------------------------------

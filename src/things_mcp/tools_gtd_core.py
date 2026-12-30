@@ -15,7 +15,6 @@ from fastmcp.exceptions import ToolError
 from fastmcp.tools import ToolResult
 
 from . import reader as db
-from .cache import invalidate_caches_for
 from .formatters import render_todo, status_of, to_dict_todo
 from .input_validation import ALL_STATUSES, StatusFilter, status_list
 from .logging_config import get_logger
@@ -30,7 +29,7 @@ from .models import (
 from .reader import read_back
 from .settings import get_dashboard_url
 from .tag_handler import ensure_tags_exist
-from .tool_annotations import TOOL_ANNOTATIONS, tags_for
+from .tool_annotations import READ_TIMEOUT, TOOL_ANNOTATIONS, WRITE_TIMEOUT, tags_for
 from .tool_results import make_result, readback, write_result
 from .triage_tracker import triage_tracker
 from .url_scheme import (
@@ -72,7 +71,7 @@ def register_gtd_core_tools(mcp: FastMCP):
         name="get-tasks",
         annotations=TOOL_ANNOTATIONS["get-tasks"],
         tags=tags_for("get-tasks"),
-        timeout=5,
+        timeout=READ_TIMEOUT,
         output_schema=output_schema_for(ToolEnvelope[list[Todo]]),
     )
     async def get_tasks(
@@ -329,7 +328,7 @@ def register_gtd_core_tools(mcp: FastMCP):
         name="focus-mode",
         annotations=TOOL_ANNOTATIONS["focus-mode"],
         tags=tags_for("focus-mode"),
-        timeout=5,
+        timeout=READ_TIMEOUT,
         output_schema=output_schema_for(ToolEnvelope[FocusResult]),
     )
     async def focus_mode(
@@ -491,7 +490,7 @@ def register_gtd_core_tools(mcp: FastMCP):
         name="complete-task",
         annotations=TOOL_ANNOTATIONS["complete-task"],
         tags=tags_for("complete-task"),
-        timeout=30,
+        timeout=WRITE_TIMEOUT,
         output_schema=output_schema_for(ToolEnvelope[WriteResult]),
     )
     async def complete_task(
@@ -600,11 +599,6 @@ def register_gtd_core_tools(mcp: FastMCP):
             if not success:
                 _error_result("Failed to complete task")
 
-            # Invalidate caches
-            invalidate_caches_for(
-                ["get-tasks", "get-today", "get-inbox", "get-anytime"]
-            )
-
             # Track triage action
             try:
                 task_data = db.get(task_id) or {}
@@ -640,7 +634,7 @@ def register_gtd_core_tools(mcp: FastMCP):
         name="capture-task",
         annotations=TOOL_ANNOTATIONS["capture-task"],
         tags=tags_for("capture-task"),
-        timeout=30,
+        timeout=WRITE_TIMEOUT,
         output_schema=output_schema_for(ToolEnvelope[WriteResult]),
     )
     async def capture_task(
@@ -690,8 +684,6 @@ def register_gtd_core_tools(mcp: FastMCP):
             if not success:
                 _error_result("Failed to capture task")
 
-            invalidate_caches_for(["get-inbox", "get-tasks"])
-
             # Record in the write overlay so this item is visible to same-session
             # reads (search-tasks / get-tasks / fuzzy task_title) before Things
             # flushes it to SQLite. CDI-1255: read-your-writes consistency.
@@ -732,7 +724,7 @@ def register_gtd_core_tools(mcp: FastMCP):
         name="process-inbox",
         annotations=TOOL_ANNOTATIONS["process-inbox"],
         tags=tags_for("process-inbox"),
-        timeout=5,
+        timeout=READ_TIMEOUT,
         output_schema=output_schema_for(ToolEnvelope[list[SweepItem]]),
     )
     async def process_inbox(
@@ -923,7 +915,7 @@ def register_gtd_core_tools(mcp: FastMCP):
         name="convert-to-project",
         annotations=TOOL_ANNOTATIONS["convert-to-project"],
         tags=tags_for("convert-to-project"),
-        timeout=30,
+        timeout=WRITE_TIMEOUT,
         output_schema=output_schema_for(ToolEnvelope[WriteResult]),
     )
     async def convert_to_project(
@@ -1001,8 +993,6 @@ def register_gtd_core_tools(mcp: FastMCP):
             # Delete/cancel the original task
             cancel_url = update_todo(id=task_id, canceled=True)
             execute_url(cancel_url)
-
-            invalidate_caches_for(["get-inbox", "get-projects", "get-tasks"])
 
             # Track triage action
             try:

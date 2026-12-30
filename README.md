@@ -1,6 +1,6 @@
 # Things 3 GTD MCP Server
 
-Let Claude, ChatGPT, n8n or any other MCP client work in your [Things 3](https://culturedcode.com/things/) the way GTD intends: capture, clarify, organize, review and engage. 32 tools, built around how an assistant thinks about tasks rather than how the database is shaped.
+Let Claude, ChatGPT, n8n or any other MCP client work in your [Things 3](https://culturedcode.com/things/) the way GTD intends: capture, clarify, organize, review and engage. 31 tools, built around how an assistant thinks about tasks rather than how the database is shaped.
 
 For Things 3 users on a Mac. This repository is a fork of [excelsier/things-fastmcp](https://github.com/excelsier/things-fastmcp), itself based on [hald/things-mcp](https://github.com/hald/things-mcp); see [History](#history).
 
@@ -134,10 +134,10 @@ Full parameters for every tool: **[docs/tools.md](docs/tools.md)**.
 | `bulk-capture` | Capture many tasks to the Inbox in one call |
 | `bulk-complete` | Complete one or many tasks by ID, or one by fuzzy title, with optional notes |
 | `bulk-cancel` | Cancel many tasks by ID |
-| `bulk-modify` | Apply the same changes to many tasks |
+| `bulk-modify` | Change many tasks in one call: the same change for all, or a different one per task |
 | `bulk-triage` | Record triage decisions across many inbox items |
 
-Plus `search-tasks`, `get-projects`, `get-project`, `get-areas`, `get-area`, `get-tags`, `show-in-app` and `get-cache-stats`, the resources `things://inbox/count`, `things://today`, `things://stalled-projects`, `things://triage/stats`, `things://contexts`, `things://config`, and the prompts `weekly-review`, `process-inbox-to-zero` and `plan-project`.
+Plus `search-tasks`, `get-projects`, `get-project`, `get-areas`, `get-area`, `get-tags` and `show-in-app`, the resources `things://inbox/count`, `things://today`, `things://stalled-projects`, `things://triage/stats`, `things://contexts`, `things://config`, and the prompts `weekly-review`, `process-inbox-to-zero` and `plan-project`.
 
 Every tool returns readable text plus a typed JSON envelope (`data`, `summary`, `meta`). The Things URL scheme cannot delete a to-do, so "delete" means cancel; canceled items stay in the Logbook.
 
@@ -154,7 +154,7 @@ How it works, the guardrails and a runnable example: [docs/beyond-things.md](doc
 | Page | What's in it |
 |------|--------------|
 | [Setup](docs/setup.md) | Install, run, launchd, authentication, every client, remote access |
-| [Tools](docs/tools.md) | All 32 tools with parameters, response shape, status filtering, dates and repeats |
+| [Tools](docs/tools.md) | All 31 tools with parameters, response shape, status filtering, dates and repeats |
 | [Architecture](docs/architecture.md) | How reads and writes work, read-back, why it's native, source map |
 | [Troubleshooting](docs/troubleshooting.md) | Symptoms, causes and fixes; collecting a log |
 | [Development](docs/development.md) | Adding tools, tests, OpenSpec, CI and releases |

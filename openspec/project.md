@@ -75,7 +75,6 @@ src/things_mcp/
 ├── url_scheme.py        # Things URL scheme builders
 ├── applescript_bridge.py # AppleScript execution layer
 ├── formatters.py        # Output formatting for todos/projects/areas
-├── cache.py             # Caching decorator and utilities
 ├── utils.py             # Reliability features (circuit breaker, DLQ, rate limiter)
 ├── logging_config.py    # Structured logging setup
 ├── tag_handler.py       # Tag creation and management
@@ -86,12 +85,11 @@ src/things_mcp/
 
 1. **Decorator-based tool registration** - Use `@mcp.tool()` with annotations for FastMCP
 2. **Error handling** - Return `_error_result()` for failures (standardized MCP error response)
-3. **Caching** - Use `@cached(ttl=seconds)` decorator for read operations
-4. **Circuit breaker** - Automatic failure protection via `circuit_breaker.allow_operation()`
-5. **Rate limiting** - Prevent API abuse via `rate_limiter.check_rate_limit()`
-6. **Dead letter queue** - Track failed operations in `things_dlq.json`
-7. **Retry logic** - Exponential backoff with jitter in `retry_operation()`
-8. **Privacy-first** - Redact sensitive data in logs, summarize params instead of logging raw content
+3. **Circuit breaker** - Automatic failure protection via `circuit_breaker.allow_operation()`
+4. **Rate limiting** - Prevent API abuse via `rate_limiter.check_rate_limit()`
+5. **Dead letter queue** - Track failed operations in `things_dlq.json`
+6. **Retry logic** - Exponential backoff with jitter in `retry_operation()`
+7. **Privacy-first** - Redact sensitive data in logs, summarize params instead of logging raw content
 
 **MCP Tool Annotations:**
 
@@ -219,7 +217,6 @@ things:///show?id=today&query=search
 
 ### Performance Constraints
 
-- **Caching TTL** - Configurable per operation in `CACHE_TTL` dict (default: 30-300 seconds)
 - **Rate Limiting** - Prevents abuse but may delay rapid operations
 - **Circuit Breaker** - Opens after repeated failures, blocking operations temporarily
 - **Database Locks** - things-py reads can conflict with Things app writes

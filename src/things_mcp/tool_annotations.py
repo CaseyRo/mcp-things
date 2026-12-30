@@ -24,6 +24,12 @@ return shapes are unchanged.
 
 import mcp.types as types
 
+# Tool time limits in seconds. The tools block while they work, so a limit stops
+# nothing early: fastmcp only throws a late answer away. Hence just under the
+# portal's own limit of about 60 s.
+READ_TIMEOUT = 45
+WRITE_TIMEOUT = 50
+
 # ---------------------------------------------------------------------------
 # Annotation factories — one ToolAnnotations per tool so each carries its own
 # human-friendly `title`. The boolean hints below mirror the four buckets the
@@ -138,7 +144,6 @@ TOOL_ANNOTATIONS: dict[str, types.ToolAnnotations] = {
     "get-area": _read_only("Get Area"),
     "get-tags": _read_only("Get Tags"),
     "show-in-app": _read_only("Show in Things App"),
-    "get-cache-stats": _read_only("Get Cache Stats"),
     "triage-insights": _read_only("Triage Insights"),
     # === Batch Tools ===
     "bulk-capture": _add("Bulk Capture Tasks"),
@@ -192,7 +197,6 @@ TOOL_TAGS: dict[str, set[str]] = {
     "get-area": set(_READ),
     "get-tags": set(_READ),
     "show-in-app": set(_READ),
-    "get-cache-stats": set(_READ),
     "triage-insights": set(_READ),
     # === Batch Tools ===
     "bulk-capture": set(_WRITE),

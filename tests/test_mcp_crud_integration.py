@@ -208,7 +208,7 @@ class TestMCPCRUDIntegration:
             await mcp_client.call_tool("invalid-tool", arguments={})
 
         # Retry with correct tool name
-        response = await mcp_client.call_tool("get-cache-stats", arguments={})
+        response = await mcp_client.call_tool("triage-insights", arguments={})
         assert "result" in response
 
     @pytest.mark.asyncio
@@ -247,7 +247,7 @@ class TestMCPCRUDIntegration:
 
         # Make multiple concurrent read-only calls
         tasks = [
-            mcp_client.call_tool("get-cache-stats", arguments={}),
+            mcp_client.call_tool("triage-insights", arguments={}),
             mcp_client.call_tool("get-projects", arguments={"include_items": False}),
             mcp_client.call_tool("get-areas", arguments={"include_items": False}),
         ]

@@ -85,6 +85,6 @@ The project now runs on FastMCP 4 (`fastmcp>=4.0.10,<5.0.0`). Nothing changes fo
 - Failures raise `ToolError("message")`
 - Every tool declares an `output_schema` and returns a structured `ToolEnvelope`
 - Tool annotations are read snake_case (`read_only_hint`, ...); CI fails on camelCase access
-- Tool timeouts: write operations (30s), read operations (5s)
+- Tool timeouts: write operations (50s), read operations (45s)
 
 See [CHANGELOG.md](../CHANGELOG.md) for full details.

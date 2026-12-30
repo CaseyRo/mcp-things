@@ -323,18 +323,6 @@ class TriageInsights(BaseModel):
     no_context_cancel_rate: float = 0.0
 
 
-class CacheStats(BaseModel):
-    """Payload for `get-cache-stats`."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    entries: int
-    hits: int
-    misses: int
-    hit_rate: str
-    total_requests: int
-
-
 class ShowInAppResult(BaseModel):
     """Payload for `show-in-app`."""
 

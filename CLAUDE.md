@@ -49,7 +49,7 @@ src/things_mcp/
 ├── tools_gtd_core.py        # GTD Engage/Capture/Clarify tools (6 tools)
 ├── tools_gtd_organize.py    # GTD Organize stage tools (10 tools)
 ├── tools_gtd_reflect.py     # GTD Reflect stage tools (2 tools)
-├── tools_utility.py         # Utility tools: search, list, cache stats (9 tools)
+├── tools_utility.py         # Utility tools: search, list, triage insights (8 tools)
 ├── tools_batch.py           # Batch tools: bulk-capture, bulk-complete, bulk-cancel, bulk-modify, bulk-triage (5 tools)
 ├── resolvers.py             # Name-to-UUID resolution (shared by tool modules)
 ├── triage_tracker.py        # Triage action tracking, categorization, trend analysis
@@ -60,26 +60,25 @@ src/things_mcp/
 ├── url_scheme.py            # Things URL scheme builders + execution (things:///)
 ├── applescript_bridge.py    # AppleScript execution (run_applescript())
 ├── formatters.py            # Output formatting for todos/projects/areas
-├── cache.py                 # @cached(ttl=seconds) decorator
 ├── utils.py                 # circuit_breaker, rate_limiter, app_state
 ├── logging_config.py        # Structured logging with redaction
 ├── tag_handler.py           # Auto-creates missing tags
 └── config.py                # Configuration management
 ```
 
-**Tool Organization by GTD Stage (32 tools total):**
+**Tool Organization by GTD Stage (31 tools total):**
 
 - **Engage** (3): get-tasks, focus-mode, complete-task
 - **Capture** (1): capture-task
 - **Clarify** (2): process-inbox, convert-to-project
 - **Organize** (10): schedule-task, delegate-task, defer-task, plan-project, modify-task, create-area, modify-project, modify-area, delete-area, merge-areas
 - **Reflect** (2): daily-review, weekly-review
-- **Utility** (9): search-tasks, get-projects, get-project, get-areas, get-area, get-tags, show-in-app, get-cache-stats, triage-insights
+- **Utility** (8): search-tasks, get-projects, get-project, get-areas, get-area, get-tags, show-in-app, triage-insights
 - **Batch** (5): bulk-capture, bulk-complete, bulk-cancel, bulk-modify, bulk-triage
 
 **Data Flow:**
 
-1. Read operations: FastMCP → things-py (SQLite) → cache → format response
+1. Read operations: FastMCP → things-py (SQLite) → format response
 2. Write operations: FastMCP → URL scheme builder → macOS `open -g` → Things app
 
 ## Key Patterns
@@ -89,8 +88,7 @@ src/things_mcp/
 - **Return shape**: Every tool returns a `ToolResult` built via `make_result(...)`, `write_result(...)`, or `bulk_result(...)` from `tool_results.py`. The structured payload is a `ToolEnvelope[DataT]` with three fields — `data` (typed payload), `summary` (one-sentence headline), `meta` (free-form bag for warnings/truncation/cache info). The text block is always explicit; FastMCP's auto-derived text would emit raw JSON and regress text-only clients.
 - **Error handling**: Raise `ToolError("message")` for failures. MCP's protocol-level `isError: true` is the source of truth — the envelope deliberately has no `ok` / `success` field.
 - **Progress**: Batch tools report progress with `await ctx.report_progress(...)`; operational logging goes through `get_logger(__name__)`, not the MCP context
-- **Tool timeouts**: Write tools use `timeout=30`, read tools use `timeout=5`
-- **Caching**: Use `@cached(ttl=CACHE_TTL.get("operation", 30))` for read operations
+- **Tool timeouts**: Write tools use `timeout=WRITE_TIMEOUT` (50 s), read tools use `timeout=READ_TIMEOUT` (45 s), both from `tool_annotations.py`. Tools block while they work, so fastmcp cannot stop them early: it only throws the late answer away
 - **Logging**: Use `get_logger(__name__)`, redact sensitive data (never log task titles/notes)
 - **Tags**: Call `ensure_tags_exist(tags)` before using tags in write operations
 - **Guest key** (`guest.py`): the owner's token has no scopes, a guest's carries `THINGS_MCP_GUEST_ORG`. A guest reaches only components tagged `guest` (`TOOL_TAGS`), so a new one stays closed. Before you tag a tool `guest`, make sure every row it reads comes through `reader.py`, or wrap a direct `things.*` call in `guest.visible()` / `visible_item()`; filter before counting or paging.
@@ -98,7 +96,7 @@ src/things_mcp/
 
 ### Domain models (`models.py`)
 
-The structured envelope is generic over a `DataT` payload chosen per tool: `Todo`, `Project`, `Area`, `Tag`, `WriteResult`, `BulkResult`, `FocusResult`, `ReviewReport`, `TriageInsights`, `CacheStats`, `ShowInAppResult`, or a `list[…]` of these. List-view read tools (`get-tasks`, `search-tasks`) leave `Todo.checklist` empty for performance; detail-view tools (`get-project`, `focus-mode`, single-mode `process-inbox`) populate it via `db.checklist_items()`.
+The structured envelope is generic over a `DataT` payload chosen per tool: `Todo`, `Project`, `Area`, `Tag`, `WriteResult`, `BulkResult`, `FocusResult`, `ReviewReport`, `TriageInsights`, `ShowInAppResult`, or a `list[…]` of these. List-view read tools (`get-tasks`, `search-tasks`) leave `Todo.checklist` empty for performance; detail-view tools (`get-project`, `focus-mode`, single-mode `process-inbox`) populate it via `db.checklist_items()`.
 
 ## Environment Variables
 
@@ -185,6 +183,7 @@ THINGS_MCP_TRANSPORT=streamable-http  # Default: streamable-http transport (only
 
 - Strips n8n-specific extra parameters (`toolCallId`, `sessionId`, `action`, `chatInput`) per [n8n bug #21500](https://github.com/n8n-io/n8n/issues/21500)
 - Strips null values for optional fields (n8n sends explicit nulls)
+- Renames `id` / `uuid` to `task_id` for the tools in `TASK_ID_TOOLS` (a test keeps that set equal to the registered tools)
 - Tracks tool call statistics for shutdown summary
 
 ## Important Constraints
@@ -192,6 +191,7 @@ THINGS_MCP_TRANSPORT=streamable-http  # Default: streamable-http transport (only
 - **macOS required**: No Docker support due to AppleScript/URL scheme dependencies
 - **Python 3.12+**: Uses modern type hints and f-strings
 - **Log redaction**: Never log task titles, notes, or user content
+- **AppleScript has a time limit**: `run_applescript` returns `False` when the script failed and raises `AppleScriptTimeout` when it was cut off. Either way a loop may be half done, so read back before you report a failure (`_set_status` in `tools_batch.py`)
 - **Things URL scheme**: Write operations have no direct response. Create tools read the new to-do back by exact title + creation time (`reader.read_back`, CDI-1588) to return its real `thing_id`; null means "not yet confirmed", not failure
 
 ## fastmcp 4 idioms

@@ -5,17 +5,20 @@ Tests cover:
 - bulk-capture: JSON URL scheme building and execution
 - bulk-complete: AppleScript UUID loop for completion
 - bulk-cancel: AppleScript UUID loop for cancellation
-- bulk-modify: URL scheme updates with mutual exclusivity checks
+- bulk-modify: one JSON update list, read back per task
 - bulk-triage: grouped action processing (AppleScript + URL scheme)
 """
 
+from datetime import date, timedelta
 from unittest import mock
 
 import pytest
+from fastmcp import Client
 from fastmcp.exceptions import ToolError
 from pydantic import ValidationError
 
-from tests.conftest import create_mock_todo, tool_text
+from tests.conftest import create_mock_project, create_mock_todo, tool_text
+from things_mcp.applescript_bridge import AppleScriptTimeout
 from things_mcp.tools_batch import CaptureItem, TriageDecision
 
 # ============================================================================
@@ -296,13 +299,40 @@ class TestBulkComplete:
 
     @pytest.mark.asyncio
     @pytest.mark.unit
-    async def test_applescript_failure(self):
+    async def test_applescript_failure(self, monkeypatch):
+        monkeypatch.setattr("things_mcp.reader.READBACK_DELAYS", (0,))
         self.things.get.side_effect = [
             create_mock_todo(uuid_str="test-id-001", title="Task 1"),
         ]
         self.mock_run_applescript.return_value = False
-        with pytest.raises(ToolError, match="AppleScript failed"):
+        with pytest.raises(ToolError, match="Things shows none of the 1"):
             await self.bulk_complete(task_ids=["test-id-001"])
+
+    @pytest.mark.asyncio
+    @pytest.mark.unit
+    @pytest.mark.parametrize("ended", [False, AppleScriptTimeout("late")])
+    async def test_a_cut_off_script_is_read_back(self, monkeypatch, ended):
+        """What the script did before it stopped counts, and only that."""
+        monkeypatch.setattr("things_mcp.reader.READBACK_DELAYS", (0, 0))
+        reads = {"test-id-001": 0, "test-id-002": 0}
+
+        def get(tid):
+            reads[tid] += 1
+            # Things commits late: the prefetch and the first read-back miss it
+            landed = tid == "test-id-001" and reads[tid] > 2
+            return create_mock_todo(
+                uuid_str=tid, title=tid, status="completed" if landed else "incomplete"
+            )
+
+        self.things.get.side_effect = get
+        self.mock_run_applescript.side_effect = [ended]
+        result = await self.bulk_complete(task_ids=["test-id-001", "test-id-002"])
+        data = result.structured_content["data"]
+        assert data["succeeded_ids"] == ["test-id-001"]
+        assert data["failed_ids"] == ["test-id-002"]
+        assert "does not show it as completed" in data["errors"][0]["reason"]
+        assert "1 not completed" in result.structured_content["summary"]
+        assert self.mock_triage_tracker.record.call_count == 1
 
     @pytest.mark.asyncio
     @pytest.mark.unit
@@ -376,13 +406,40 @@ class TestBulkCancel:
 
     @pytest.mark.asyncio
     @pytest.mark.unit
-    async def test_applescript_failure(self):
+    async def test_applescript_failure(self, monkeypatch):
+        monkeypatch.setattr("things_mcp.reader.READBACK_DELAYS", (0,))
         self.things.get.side_effect = [
             create_mock_todo(uuid_str="test-id-001", title="Task 1"),
         ]
         self.mock_run_applescript.return_value = False
-        with pytest.raises(ToolError, match="AppleScript failed"):
+        with pytest.raises(ToolError, match="Things shows none of the 1"):
             await self.bulk_cancel(task_ids=["test-id-001"])
+
+    @pytest.mark.asyncio
+    @pytest.mark.unit
+    @pytest.mark.parametrize("ended", [False, AppleScriptTimeout("late")])
+    async def test_a_cut_off_script_is_read_back(self, monkeypatch, ended):
+        """What the script did before it stopped counts, and only that."""
+        monkeypatch.setattr("things_mcp.reader.READBACK_DELAYS", (0, 0))
+        reads = {"test-id-001": 0, "test-id-002": 0}
+
+        def get(tid):
+            reads[tid] += 1
+            # Things commits late: the prefetch and the first read-back miss it
+            landed = tid == "test-id-001" and reads[tid] > 2
+            return create_mock_todo(
+                uuid_str=tid, title=tid, status="canceled" if landed else "incomplete"
+            )
+
+        self.things.get.side_effect = get
+        self.mock_run_applescript.side_effect = [ended]
+        result = await self.bulk_cancel(task_ids=["test-id-001", "test-id-002"])
+        data = result.structured_content["data"]
+        assert data["succeeded_ids"] == ["test-id-001"]
+        assert data["failed_ids"] == ["test-id-002"]
+        assert "does not show it as canceled" in data["errors"][0]["reason"]
+        assert "1 not canceled" in result.structured_content["summary"]
+        assert self.mock_triage_tracker.record.call_count == 1
 
     @pytest.mark.asyncio
     @pytest.mark.unit
@@ -401,32 +458,88 @@ class TestBulkCancel:
 # ============================================================================
 
 
+class FakeThings:
+    """To-dos in memory; `send` stands in for execute_json and applies the updates."""
+
+    def __init__(self, *rows):
+        self.rows = {row["uuid"]: row for row in rows}
+        self.sent = []  # one entry per URL
+        self.ignores = set()  # (uuid, attribute) pairs Things does not apply
+        self.frozen = set()  # uuids whose whole update Things ignores
+        self.reachable = True
+
+    def get(self, uuid):
+        return self.rows.get(uuid)
+
+    def send(self, updates):
+        self.sent.append(updates)
+        if not self.reachable:
+            return False
+        for update in updates:
+            assert update["operation"] == "update"
+            if update["id"] in self.frozen:
+                continue
+            row = dict(self.rows[update["id"]], modified="later")
+            assert update["type"] == row["type"]  # a silent no-op in Things
+            for key, value in update["attributes"].items():
+                if (update["id"], key) in self.ignores:
+                    continue
+                if key == "append-notes":
+                    row["notes"] = f"{row['notes']}\n{value}".strip()
+                elif key == "add-tags":
+                    row["tags"] = [*row["tags"], *value]
+                elif key == "deadline":
+                    row["deadline"] = value
+                elif key == "list-id":
+                    row["area" if value.startswith("area") else "project"] = value
+                elif key == "when":
+                    row.update(start="Anytime", start_date=None)
+                    days = {"today": 0, "tomorrow": 1}
+                    if value in days:
+                        day = date.today() + timedelta(days[value])
+                        row["start_date"] = day.isoformat()
+                    elif value == "someday":
+                        row["start"] = "Someday"
+            self.rows[update["id"]] = row
+        return True
+
+
 class TestBulkModify:
     @pytest.fixture(autouse=True)
     def setup(self, mock_things, mock_utils, monkeypatch):
-        self.things = mock_things
-        self.mock_execute_url = mock.Mock(return_value=True)
+        self.db = FakeThings(
+            *(
+                create_mock_todo(uuid_str=f"test-id-00{n}", title=f"Task {n}")
+                for n in (1, 2, 3)
+            ),
+            create_mock_project(uuid_str="project-001", title="My Project"),
+        )
+        mock_things.get.side_effect = self.db.get
         self.mock_ensure_tags = mock.Mock()
-        self.mock_update_todo = mock.Mock(return_value="things:///update?id=test")
-        self.mock_resolve_list_id = mock.Mock(return_value="resolved-uuid")
+        self.mock_resolve_list_id = mock.Mock(
+            side_effect=lambda name, kind: f"{kind}-{name}"
+        )
         self.mock_app_state = mock.Mock()
         self.mock_app_state.update_app_state = mock.Mock(return_value=True)
-        monkeypatch.setattr("things_mcp.tools_batch.execute_url", self.mock_execute_url)
+        monkeypatch.setattr("things_mcp.reader.READBACK_DELAYS", (0, 0))
+        monkeypatch.setattr("things_mcp.tools_batch.execute_json", self.db.send)
         monkeypatch.setattr(
             "things_mcp.tools_batch.ensure_tags_exist", self.mock_ensure_tags
         )
-        monkeypatch.setattr("things_mcp.tools_batch.update_todo", self.mock_update_todo)
         monkeypatch.setattr(
             "things_mcp.tools_batch.resolve_list_id", self.mock_resolve_list_id
         )
         monkeypatch.setattr("things_mcp.tools_batch.app_state", self.mock_app_state)
-        monkeypatch.setattr("things_mcp.tools_batch.things", self.things)
+        monkeypatch.setattr("things_mcp.tools_batch.things", mock_things)
         from things_mcp.fast_server import mcp
 
-        self.bulk_modify = _get_tool(mcp, "bulk-modify")
+        self.mcp = mcp
 
-    @pytest.mark.asyncio
-    @pytest.mark.unit
+    async def bulk_modify(self, **arguments):
+        """Through the client, so the arguments are validated as in a real call."""
+        async with Client(self.mcp) as client:
+            return await client.call_tool("bulk-modify", arguments)
+
     async def test_modify_when(self):
         result = await self.bulk_modify(
             task_ids=["test-id-001", "test-id-002"], when="tomorrow"
@@ -436,10 +549,11 @@ class TestBulkModify:
         assert "scheduled to tomorrow" in text
         envelope = result.structured_content
         assert envelope["data"]["succeeded"] == 2
-        assert self.mock_update_todo.call_count == 2
+        assert envelope["meta"] == {
+            "changes": ["scheduled to tomorrow"],
+            "unconfirmed": {},
+        }
 
-    @pytest.mark.asyncio
-    @pytest.mark.unit
     async def test_modify_add_tags(self):
         result = await self.bulk_modify(
             task_ids=["test-id-001"], add_tags=["@computer"]
@@ -449,41 +563,165 @@ class TestBulkModify:
         assert "tagged with @computer" in text
         self.mock_ensure_tags.assert_called_once_with(["@computer"])
 
-    @pytest.mark.asyncio
-    @pytest.mark.unit
     async def test_modify_project(self):
-        result = await self.bulk_modify(task_ids=["test-id-001"], project="My Project")
+        result = await self.bulk_modify(
+            task_ids=["test-id-001", "test-id-002"], project="My Project"
+        )
         assert "moved to project" in tool_text(result)
         self.mock_resolve_list_id.assert_called_once_with("My Project", "project")
 
-    @pytest.mark.asyncio
-    @pytest.mark.unit
     async def test_modify_area(self):
         result = await self.bulk_modify(task_ids=["test-id-001"], area="Work")
         assert "moved to area" in tool_text(result)
         self.mock_resolve_list_id.assert_called_once_with("Work", "area")
 
-    @pytest.mark.asyncio
-    @pytest.mark.unit
-    async def test_project_and_area_mutually_exclusive(self):
-        with pytest.raises(ToolError, match="mutually exclusive"):
-            await self.bulk_modify(
-                task_ids=["test-id-001"], project="Proj", area="Area"
-            )
-
-    @pytest.mark.asyncio
-    @pytest.mark.unit
-    async def test_no_modifications_error(self):
-        with pytest.raises(ToolError, match="at least one"):
-            await self.bulk_modify(task_ids=["test-id-001"])
-
-    @pytest.mark.asyncio
-    @pytest.mark.unit
-    async def test_update_todo_called_per_task(self):
+    async def test_one_url_for_all_tasks(self):
         ids = ["test-id-001", "test-id-002", "test-id-003"]
         await self.bulk_modify(task_ids=ids, when="today")
-        assert self.mock_update_todo.call_count == 3
-        assert self.mock_execute_url.call_count == 3
+        assert len(self.db.sent) == 1
+        assert [update["id"] for update in self.db.sent[0]] == ids
+
+    async def test_a_different_change_per_task(self):
+        result = await self.bulk_modify(
+            changes=[
+                {"task_id": "test-id-001", "add_notes": "Called them"},
+                # the names an id has in the results work too
+                {"id": "test-id-002", "when": "someday", "deadline": "2027-02-01"},
+                {"uuid": "test-id-003", "area": "Work", "add_tags": ["@phone"]},
+            ]
+        )
+        assert self.db.sent == [
+            [
+                {
+                    "type": "to-do",
+                    "operation": "update",
+                    "id": "test-id-001",
+                    "attributes": {"append-notes": "Called them"},
+                },
+                {
+                    "type": "to-do",
+                    "operation": "update",
+                    "id": "test-id-002",
+                    "attributes": {"when": "someday", "deadline": "2027-02-01"},
+                },
+                {
+                    "type": "to-do",
+                    "operation": "update",
+                    "id": "test-id-003",
+                    "attributes": {"add-tags": ["@phone"], "list-id": "area-Work"},
+                },
+            ]
+        ]
+        data = result.structured_content["data"]
+        assert data["succeeded_ids"] == ["test-id-001", "test-id-002", "test-id-003"]
+        assert "- Task 1: note added" in tool_text(result)
+
+    @pytest.mark.parametrize(
+        ("attribute", "change", "shown"),
+        [
+            ("append-notes", {"add_notes": "Hi"}, "add_notes"),
+            ("when", {"when": "tomorrow"}, "when"),
+            ("when", {"when": "anytime"}, "when"),
+            ("deadline", {"deadline": "2027-02-01"}, "deadline"),
+            ("add-tags", {"add_tags": ["@phone"]}, "tags"),
+            ("list-id", {"project": "P"}, "project"),
+        ],
+    )
+    async def test_what_things_does_not_show_is_not_called_done_or_failed(
+        self, attribute, change, shown
+    ):
+        self.db.ignores = {("test-id-002", attribute)}
+        result = await self.bulk_modify(
+            changes=[
+                {"task_id": tid, **change} for tid in ("test-id-001", "test-id-002")
+            ]
+        )
+        data, meta = (result.structured_content[k] for k in ("data", "meta"))
+        assert data["succeeded_ids"] == ["test-id-001"]
+        assert data["failed_ids"] == [] and data["failed"] == 0
+        assert list(meta["unconfirmed"]) == ["test-id-002"]
+        assert meta["unconfirmed"]["test-id-002"][0].startswith(shown)
+        assert "1 sent but not confirmed" in result.structured_content["summary"]
+        assert "Look before you send it again" in tool_text(result)
+
+    async def test_the_same_note_twice_is_seen_twice(self):
+        change = {"task_id": "test-id-001", "add_notes": "Called\n\nthem"}
+        await self.bulk_modify(changes=[change])
+        self.db.ignores = {("test-id-001", "append-notes")}
+        result = await self.bulk_modify(changes=[change])
+        assert "test-id-001" in result.structured_content["meta"]["unconfirmed"]
+
+    async def test_a_free_form_date_needs_a_changed_row(self):
+        """It cannot be compared, so Things must at least have touched the task."""
+        self.db.frozen = {"test-id-002"}
+        result = await self.bulk_modify(
+            task_ids=["test-id-001", "test-id-002"], when="next monday"
+        )
+        assert result.structured_content["data"]["succeeded_ids"] == ["test-id-001"]
+        assert list(result.structured_content["meta"]["unconfirmed"]) == ["test-id-002"]
+
+    async def test_a_task_already_there_under_a_heading_counts(self):
+        self.db.rows["heading-001"] = {
+            "uuid": "heading-001",
+            "type": "heading",
+            "project": "project-P",
+        }
+        self.db.rows["test-id-001"]["heading"] = "heading-001"
+        self.db.ignores = {("test-id-001", "list-id")}
+        result = await self.bulk_modify(task_ids=["test-id-001"], project="P")
+        assert result.structured_content["data"]["succeeded"] == 1
+
+    async def test_only_known_to_dos_are_sent(self):
+        result = await self.bulk_modify(
+            task_ids=["test-id-001", "project-001", "missing-01"], when="today"
+        )
+        assert [u["id"] for u in self.db.sent[0]] == ["test-id-001"]
+        data = result.structured_content["data"]
+        assert data["failed_ids"] == ["project-001", "missing-01"]
+        assert "project" in data["errors"][0]["reason"]
+        assert data["errors"][1]["reason"] == "No to-do with this id"
+
+    async def test_nothing_sent_is_an_error(self):
+        self.db.reachable = False
+        with pytest.raises(ToolError, match="could not be sent"):
+            await self.bulk_modify(task_ids=["test-id-001"], when="today")
+
+    @pytest.mark.parametrize(
+        ("arguments", "message"),
+        [
+            ({"task_ids": ["test-id-001"]}, "at least one"),
+            ({"changes": [{"task_id": "test-id-001"}]}, "at least one"),
+            (
+                {"task_ids": ["test-id-001"], "project": "P", "area": "A"},
+                "mutually exclusive",
+            ),
+            (
+                {"changes": [{"task_id": "test-id-001", "project": "P", "area": "A"}]},
+                "mutually exclusive",
+            ),
+            ({"when": "today"}, "cannot be empty"),
+            (
+                {
+                    "when": "today",
+                    "changes": [{"task_id": "test-id-001", "add_notes": "x"}],
+                },
+                "on its own",
+            ),
+            ({"changes": [{"task_id": "test-id-001", "add_notes": "x"}] * 2}, "twice"),
+            ({"changes": [{"task_id": "x", "add_notes": "x"}]}, "Invalid UUID"),
+            # Not a silently dropped field
+            ({"changes": [{"task_id": "test-id-001", "notes": "x"}]}, "notes"),
+            ({"task_ids": ["test-id-001"], "when": "none"}, "cannot clear a date"),
+            (
+                {"changes": [{"task_id": "test-id-001", "add_notes": "x" * 10_001}]},
+                "maximum length",
+            ),
+        ],
+    )
+    async def test_refused_before_anything_is_sent(self, arguments, message):
+        with pytest.raises(ToolError, match=message):
+            await self.bulk_modify(**arguments)
+        assert self.db.sent == []
 
 
 # ============================================================================
@@ -625,7 +863,27 @@ class TestBulkTriage:
 
     @pytest.mark.asyncio
     @pytest.mark.unit
-    async def test_applescript_failure_counted(self):
+    async def test_a_timeout_does_not_stop_the_other_decisions(self, monkeypatch):
+        monkeypatch.setattr("things_mcp.reader.READBACK_DELAYS", (0,))
+        self.things.get.side_effect = lambda tid: create_mock_todo(
+            uuid_str=tid, status="completed" if tid == "test-id-001" else "incomplete"
+        )
+        self.mock_run_applescript.side_effect = AppleScriptTimeout("late")
+        result = await self.bulk_triage(
+            decisions=[
+                TriageDecision(task_id="test-id-001", action="complete"),
+                TriageDecision(task_id="test-id-002", action="cancel"),
+                TriageDecision(task_id="test-id-003", action="defer", when="tomorrow"),
+            ]
+        )
+        data = result.structured_content["data"]
+        assert data["succeeded_ids"] == ["test-id-001", "test-id-003"]
+        assert data["failed_ids"] == ["test-id-002"]
+
+    @pytest.mark.asyncio
+    @pytest.mark.unit
+    async def test_applescript_failure_counted(self, monkeypatch):
+        monkeypatch.setattr("things_mcp.reader.READBACK_DELAYS", (0,))
         self._mock_prefetch(["test-id-001"])
         self.mock_run_applescript.return_value = False
         decisions = [

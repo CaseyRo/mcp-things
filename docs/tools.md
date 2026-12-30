@@ -1,6 +1,6 @@
 # Tools
 
-mcp-things exposes 32 tools, grouped by the GTD stage they serve. Tool names
+mcp-things exposes 31 tools, grouped by the GTD stage they serve. Tool names
 are kebab-case. Write tools change Things through its URL scheme; read tools
 query the Things database directly.
 
@@ -465,10 +465,6 @@ Open a specific item or list in the Things app.
 |---|---|---|
 | `id` | yes | Item UUID, or list name: inbox, today, upcoming, anytime, someday, logbook, tomorrow, deadlines, repeating, all-projects, logged-projects |
 
-### `get-cache-stats`
-
-Get cache performance statistics.
-
 ## Batch
 
 ### `bulk-capture`
@@ -506,17 +502,18 @@ Cancel multiple tasks in one call. Batch version of modify-task(canceled=True).
 
 ### `bulk-modify`
 
-Apply the same modification to multiple tasks. Batch version of modify-task.
+Modify multiple tasks in one call: one change for all, or a different change per task.
 
-*Use when:* Moving, tagging, or rescheduling many tasks at once.
+*Use when:* Moving, tagging, rescheduling or adding notes to several tasks.
 
 | Parameter | Required | Description |
 |---|---|---|
-| `task_ids` | yes | List of task UUIDs to modify (1-50). |
+| `task_ids` |  | List of task UUIDs that all get the same change (1-50). |
 | `when` |  | Reschedule all tasks (today, tomorrow, evening, anytime, someday, or YYYY-MM-DD). Add @HH:MM for a reminder at that time (2026-11-14@09:00, tomorrow@08:30); a plain date keeps an existing reminder, anytime/someday removes it. |
 | `add_tags` |  | Tags to add to all tasks (e.g. ["@computer"]). |
 | `project` |  | Move all tasks to this project (name or UUID). Mutually exclusive with area. |
 | `area` |  | Move all tasks to this area (name or UUID). Mutually exclusive with project. |
+| `changes` |  | Instead of the above: one entry per task (1-50), each with task_id and any of add_notes, when, deadline, add_tags, project, area. |
 
 ### `bulk-triage`
 
@@ -553,3 +550,4 @@ See [MIGRATION.md](MIGRATION.md) for details.
 | `update-todo` | `modify-task` |
 | `update-project` | `modify-project` |
 | `show-item` | `show-in-app` |
+| `get-cache-stats` | none; it reported on a cache no read used |

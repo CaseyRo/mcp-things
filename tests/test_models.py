@@ -8,7 +8,6 @@ from things_mcp.models import (
     Area,
     BulkItemError,
     BulkResult,
-    CacheStats,
     ChecklistItem,
     FocusResult,
     Project,
@@ -117,10 +116,6 @@ class TestModelRoundTrips:
             actions=[TriageActionStats(action="completed", count=5, percent=50)],
         )
         assert TriageInsights.model_validate(ti.model_dump(mode="json")) == ti
-
-    def test_cache_stats_round_trip(self):
-        cs = CacheStats(entries=10, hits=8, misses=2, hit_rate="80%", total_requests=10)
-        assert CacheStats.model_validate(cs.model_dump(mode="json")) == cs
 
     def test_show_in_app_result_round_trip(self):
         sa = ShowInAppResult(opened="inbox")

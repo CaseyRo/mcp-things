@@ -112,6 +112,8 @@ def unapplied(
         misses.append(f"when (Things shows {todo['start_date'] or todo['list']})")
     elif day == "someday" and todo["start"] != "Someday":
         misses.append(f"when (Things shows {todo['list']})")
+    elif day == "anytime" and (todo["start"] != "Anytime" or todo["start_date"]):
+        misses.append(f"when (Things shows {todo['start_date'] or todo['list']})")
     if re.fullmatch(r"\d{1,2}:\d{2}", at) and todo["reminder_time"] != at.zfill(5):
         misses.append(f"reminder (Things shows {todo['reminder_time'] or 'none'})")
     if _iso(deadline) and todo["deadline"] != deadline:

@@ -145,5 +145,3 @@ tools:
     # Diagnostics
     - name: "get-recent"
       description: "Recently created items"
-    - name: "get-cache-stats"
-      description: "Cache performance metrics"

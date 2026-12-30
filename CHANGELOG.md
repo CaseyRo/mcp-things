@@ -4,6 +4,13 @@ From here on, versions are git tags (`v*`), cut by the release workflow; entries
 
 ## Unreleased
 
+- feat(bulk-modify): `changes` takes a different change per task (`add_notes`, `when`, `deadline`, `add_tags`, `project`, `area`). Every bulk-modify now goes out as one `things:///json` update list instead of one URL per task two seconds apart, and is read back: `meta.unconfirmed` lists what Things does not show yet, which is neither a success nor a failure. Project ids and unknown ids are refused instead of reported as modified, and `when` no longer takes `none` or an empty string (use `modify-task` to clear a date).
+- fix(bulk-complete): `completion_notes` go out as one update list too, and are read back.
+- perf: one check per write that Things runs (was two), and one question per tag instead of reading the name of every tag.
+- fix: `osascript` may take 40 s (15 s for the check that Things runs); it had no limit and could hang the server. A script that fails or is cut off is read back: bulk-complete, bulk-cancel and bulk-triage report per task what was done, and the area tools say that the change may have been made.
+- removed: `get-cache-stats` and the read cache behind it. No read ever used the cache, so the tool could only report zeros.
+- fix: `id` and `uuid` are accepted where a tool takes `task_id` (modify-task, defer-task, delegate-task, convert-to-project, complete-task). The schemas did not change.
+- fix: read tools may take 45 s and write tools 50 s (was 5 and 30). The tools block while they work, so the short limits stopped nothing and only threw finished answers away. A write that still runs over its limit now says that the change may have been made.
 - fix: the tag check logs an error only when a tag could not be checked or created, with the AppleScript error number and never the tag names. Every failed AppleScript call now logs that number (for example -600: Things not running, -1743: no permission). Before, every successful check logged `Failed to ensure tags exist`, and a tag that could not be created was not reported.
 - fix: daily-review, weekly-review, focus-mode and the other payload tools dump their models by alias, so to-dos carry `list` instead of `list_label`. The output schema forbids `list_label`, and the Cloudflare portal rejected every such result with -32602 (COS-279).
 - `process-inbox` with `all=True` takes `include_today`: one call returns the Inbox and the open Today to-dos, each with `bucket` ("Inbox" or "Today") and `age_days` (whole days since created). Built for the nightly casey-os intake (COS-279).

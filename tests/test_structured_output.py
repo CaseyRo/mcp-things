@@ -39,7 +39,7 @@ async def test_every_tool_publishes_an_output_schema():
         f"registration: {missing}. Every tool in the structured-output contract "
         f"must publish a JSON Schema for its envelope."
     )
-    assert len(tools) == 32, f"Expected 32 tools, found {len(tools)}"
+    assert len(tools) == 31, f"Expected 31 tools, found {len(tools)}"
 
 
 @pytest.mark.asyncio

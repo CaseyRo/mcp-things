@@ -21,6 +21,7 @@ from fastmcp.server.middleware import Middleware
 from .guest import GuestMiddleware
 from .logging_config import get_logger
 from .settings import get_settings
+from .tool_annotations import tags_for
 from .usage import UsageMiddleware
 
 logger = get_logger(__name__)
@@ -28,6 +29,16 @@ logger = get_logger(__name__)
 # n8n compatibility: Parameters that n8n's MCP Client Tool incorrectly sends
 # See: https://github.com/n8n-io/n8n/issues/21500
 N8N_EXTRA_PARAMS = {"toolCallId", "sessionId", "action", "chatInput"}
+
+# Tools with a `task_id` parameter. Callers often send it as `id` or `uuid`, the
+# names it has in the results; the middleware renames those.
+TASK_ID_TOOLS = {
+    "complete-task",
+    "convert-to-project",
+    "defer-task",
+    "delegate-task",
+    "modify-task",
+}
 
 # GTD quotes for shutdown messages
 GTD_QUOTES = [
@@ -357,6 +368,7 @@ class ClientCompatibilityMiddleware(Middleware):
     on_call_tool:
     - Strips extra parameters that n8n sends (toolCallId, sessionId, etc.)
     - Strips null values that n8n sends for optional fields
+    - Renames `id` / `uuid` to `task_id` for the tools that take one
     - Tracks tool call statistics for shutdown summary
     """
 
@@ -439,6 +451,10 @@ class ClientCompatibilityMiddleware(Middleware):
                 for param in null_params:
                     del args[param]
                     logger.debug(f"Stripped null parameter '{param}' from tool call")
+                if tool_name in TASK_ID_TOOLS and "task_id" not in args:
+                    alias = next((k for k in ("id", "uuid") if k in args), None)
+                    if alias:
+                        args["task_id"] = args.pop(alias)
 
         # Execute the tool and track stats
         try:
@@ -446,9 +462,15 @@ class ClientCompatibilityMiddleware(Middleware):
             if tool_name:
                 server_stats.record_tool_call(tool_name, success=True)
             return result
-        except Exception:
+        except Exception as exc:
             if tool_name:
                 server_stats.record_tool_call(tool_name, success=False)
+            # fastmcp drops a late answer, but the write behind it may have landed.
+            if "execution timed out" in str(exc) and "write" in tags_for(tool_name):
+                raise ToolError(
+                    f"{exc}. The change may still have been made in Things: "
+                    "read it back before you retry."
+                ) from exc
             raise
 
 

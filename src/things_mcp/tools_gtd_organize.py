@@ -14,7 +14,6 @@ from fastmcp.tools import ToolResult
 from pydantic import BaseModel, Field
 
 from .applescript_bridge import escape_applescript_string, run_applescript
-from .cache import invalidate_caches_for
 from .input_validation import validate_name, validate_notes_length, validate_tag_names
 from .logging_config import get_logger
 from .models import ToolEnvelope, WriteResult, output_schema_for
@@ -22,7 +21,7 @@ from .reader import read_back
 from .repeat import Rule, parse_rule, with_rule
 from .resolvers import resolve_list_id
 from .tag_handler import ensure_tags_exist
-from .tool_annotations import TOOL_ANNOTATIONS, tags_for
+from .tool_annotations import TOOL_ANNOTATIONS, WRITE_TIMEOUT, tags_for
 from .tool_results import readback, write_result
 from .triage_tracker import triage_tracker
 from .url_scheme import (
@@ -254,7 +253,7 @@ def register_gtd_organize_tools(mcp: FastMCP):
         name="schedule-task",
         annotations=TOOL_ANNOTATIONS["schedule-task"],
         tags=tags_for("schedule-task"),
-        timeout=30,
+        timeout=WRITE_TIMEOUT,
         output_schema=output_schema_for(ToolEnvelope[WriteResult]),
     )
     async def schedule_task(
@@ -336,10 +335,6 @@ def register_gtd_organize_tools(mcp: FastMCP):
             if not success:
                 _error_result("Failed to schedule task")
 
-            invalidate_caches_for(
-                ["get-tasks", "get-today", "get-upcoming", "get-anytime"]
-            )
-
             # Record in the write overlay for read-your-writes consistency
             # (CDI-1255): a scheduled task is a brand-new item the read index may
             # not have flushed yet.
@@ -395,7 +390,7 @@ def register_gtd_organize_tools(mcp: FastMCP):
         name="delegate-task",
         annotations=TOOL_ANNOTATIONS["delegate-task"],
         tags=tags_for("delegate-task"),
-        timeout=30,
+        timeout=WRITE_TIMEOUT,
         output_schema=output_schema_for(ToolEnvelope[WriteResult]),
     )
     async def delegate_task(
@@ -467,8 +462,6 @@ def register_gtd_organize_tools(mcp: FastMCP):
             if not success:
                 _error_result("Failed to delegate task")
 
-            invalidate_caches_for(["get-tasks"])
-
             # Track triage action
             try:
                 triage_tracker.record(
@@ -510,7 +503,7 @@ def register_gtd_organize_tools(mcp: FastMCP):
         name="defer-task",
         annotations=TOOL_ANNOTATIONS["defer-task"],
         tags=tags_for("defer-task"),
-        timeout=30,
+        timeout=WRITE_TIMEOUT,
         output_schema=output_schema_for(ToolEnvelope[WriteResult]),
     )
     async def defer_task(
@@ -592,10 +585,6 @@ def register_gtd_organize_tools(mcp: FastMCP):
             if not success:
                 _error_result("Failed to defer task")
 
-            invalidate_caches_for(
-                ["get-tasks", "get-today", "get-upcoming", "get-someday"]
-            )
-
             # Track triage action
             try:
                 action = (
@@ -642,7 +631,7 @@ def register_gtd_organize_tools(mcp: FastMCP):
         name="plan-project",
         annotations=TOOL_ANNOTATIONS["plan-project"],
         tags=tags_for("plan-project"),
-        timeout=30,
+        timeout=WRITE_TIMEOUT,
         output_schema=output_schema_for(ToolEnvelope[WriteResult]),
     )
     async def plan_project(
@@ -707,8 +696,6 @@ def register_gtd_organize_tools(mcp: FastMCP):
             if not success:
                 _error_result("Failed to create project")
 
-            invalidate_caches_for(["get-projects", "get-tasks"])
-
             text_body = f"Created project: {title}\n"
             text_body += f"- {len(tasks)} tasks added\n"
             if deadline:
@@ -743,7 +730,7 @@ def register_gtd_organize_tools(mcp: FastMCP):
         name="modify-task",
         annotations=TOOL_ANNOTATIONS["modify-task"],
         tags=tags_for("modify-task"),
-        timeout=30,
+        timeout=WRITE_TIMEOUT,
         output_schema=output_schema_for(ToolEnvelope[WriteResult]),
     )
     async def modify_task(
@@ -777,7 +764,8 @@ def register_gtd_organize_tools(mcp: FastMCP):
 
         GTD Stage: Organize
         Instead use: bulk-complete for completing, defer-task for rescheduling,
-                     delegate-task for delegation.
+                     delegate-task for delegation, bulk-modify for several tasks
+                     (its `changes` takes a different change per task).
 
         Notes are Markdown: Things renders it, and notes/add_notes/prepend_notes
         pass it through unchanged, line breaks included.
@@ -980,8 +968,6 @@ def register_gtd_organize_tools(mcp: FastMCP):
             if new_checklist is not None:
                 checklist_confirmed = await _apply_checklist(task_id, new_checklist)
 
-            invalidate_caches_for(["get-tasks", "get-projects", "get-inbox"])
-
             # Track triage action
             try:
                 task_data = things.get(task_id) or {}
@@ -1053,7 +1039,7 @@ def register_gtd_organize_tools(mcp: FastMCP):
         name="create-area",
         annotations=TOOL_ANNOTATIONS["create-area"],
         tags=tags_for("create-area"),
-        timeout=30,
+        timeout=WRITE_TIMEOUT,
         output_schema=output_schema_for(ToolEnvelope[WriteResult]),
     )
     async def create_area(
@@ -1121,8 +1107,6 @@ def register_gtd_organize_tools(mcp: FastMCP):
             if result is False:
                 _error_result(f"Failed to create area: {name}")
 
-            invalidate_caches_for(["get-areas"])
-
             # Create initial projects if requested
             created_projects = []
             if projects:
@@ -1130,8 +1114,6 @@ def register_gtd_organize_tools(mcp: FastMCP):
                     p_url = add_project_with_tasks(title=p_name, tasks=[], area=name)
                     if execute_url(p_url):
                         created_projects.append(p_name)
-                invalidate_caches_for(["get-projects"])
-
             text_body = f"Created area: {name}"
             if created_projects:
                 text_body += (
@@ -1167,7 +1149,7 @@ def register_gtd_organize_tools(mcp: FastMCP):
         name="modify-project",
         annotations=TOOL_ANNOTATIONS["modify-project"],
         tags=tags_for("modify-project"),
-        timeout=30,
+        timeout=WRITE_TIMEOUT,
         output_schema=output_schema_for(ToolEnvelope[WriteResult]),
     )
     async def modify_project(
@@ -1274,8 +1256,6 @@ def register_gtd_organize_tools(mcp: FastMCP):
             if not execute_url(url):
                 _error_result("Failed to modify project")
 
-            invalidate_caches_for(["get-projects", "get-tasks", "get-areas"])
-
             # Build result message
             # `is not None`: a cleared date is "" and must still be reported.
             changes = []
@@ -1320,7 +1300,7 @@ def register_gtd_organize_tools(mcp: FastMCP):
         name="modify-area",
         annotations=TOOL_ANNOTATIONS["modify-area"],
         tags=tags_for("modify-area"),
-        timeout=30,
+        timeout=WRITE_TIMEOUT,
         output_schema=output_schema_for(ToolEnvelope[WriteResult]),
     )
     async def modify_area(
@@ -1388,8 +1368,6 @@ def register_gtd_organize_tools(mcp: FastMCP):
             if result is False:
                 _error_result("Failed to modify area")
 
-            invalidate_caches_for(["get-areas", "get-projects", "get-tasks"])
-
             changes = []
             if new_name:
                 changes.append(f"renamed to '{new_name}'")
@@ -1415,7 +1393,7 @@ def register_gtd_organize_tools(mcp: FastMCP):
         name="delete-area",
         annotations=TOOL_ANNOTATIONS["delete-area"],
         tags=tags_for("delete-area"),
-        timeout=30,
+        timeout=WRITE_TIMEOUT,
         output_schema=output_schema_for(ToolEnvelope[WriteResult]),
     )
     async def delete_area(
@@ -1493,8 +1471,6 @@ def register_gtd_organize_tools(mcp: FastMCP):
             result = run_applescript(script)
             if result is False:
                 _error_result("Failed to delete area")
-
-            invalidate_caches_for(["get-areas", "get-projects", "get-tasks"])
 
             text_body = f"Deleted area.{warning}"
             return write_result(
@@ -1622,8 +1598,6 @@ def register_gtd_organize_tools(mcp: FastMCP):
                     "All items moved successfully but failed to delete source area. "
                     "Delete it manually or retry."
                 )
-
-            invalidate_caches_for(["get-areas", "get-projects", "get-tasks"])
 
             text_body = (
                 f"Merged areas. Moved {len(todo_uuids)} to-do(s) and "
