@@ -53,7 +53,6 @@ async def tool_name(param: str, optional_param: str | None = None, ctx: Context 
 - `output_schema=` is mandatory; return a `ToolResult` from `make_result`, `write_result` or `bulk_result`.
 - Fail with `raise ToolError("what went wrong and what to try")`. A returned error payload is logged as a success.
 - Annotations are snake_case (`read_only_hint`, `destructive_hint`); CI fails on camelCase.
-- Cache reads with `@cached(ttl=CACHE_TTL.get("name", 30))`; writes must invalidate what they change.
 - Call `ensure_tags_exist(tags)` before writing tags.
 - Batch tools are `bulk-*`, take Pydantic item models and validate UUIDs with `validate_uuid_list()`.
 - Log with `get_logger(__name__)`. Never log task titles, notes or other user content.

@@ -1,7 +1,6 @@
 """The guest key end to end: real HTTP auth, a made-up Things database."""
 
 import json
-import types
 
 import pytest
 from fastmcp.exceptions import ToolError
@@ -9,7 +8,7 @@ from fastmcp.utilities.tests import asgi_client
 from pydantic import SecretStr
 
 from tests.test_sqlite_reader_checklist import _insert_task, _things_date, test_db
-from things_mcp import cache, guest, reader, sqlite_reader, write_overlay
+from things_mcp import guest, reader, sqlite_reader, write_overlay
 from things_mcp.prompts import register_prompts
 from things_mcp.resources import register_resources
 from things_mcp.server_core import create_mcp_server
@@ -280,23 +279,6 @@ async def test_callers_do_not_share_answers(server):
         before = ids(await owner.call_tool("get-tasks", {}))
         assert ids(await guest_client.call_tool("get-tasks", {})) == VISIBLE
         assert ids(await owner.call_tool("get-tasks", {})) >= before - {None}
-
-
-def test_cached_reads_are_bypassed_for_a_guest(monkeypatch):
-    calls = []
-
-    @cache.cached(ttl=60)
-    def made_up_guest_cache_read():
-        calls.append(1)
-        return [len(calls)]
-
-    who = types.SimpleNamespace(guest=False)
-    monkeypatch.setattr(cache, "is_guest", lambda: who.guest)
-    assert made_up_guest_cache_read() == [1]
-    who.guest = True
-    assert made_up_guest_cache_read() == [2]
-    who.guest = False
-    assert made_up_guest_cache_read() == [1]
 
 
 async def test_a_failing_tag_lookup_shows_nothing(server, monkeypatch):

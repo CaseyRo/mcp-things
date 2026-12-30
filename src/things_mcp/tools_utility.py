@@ -1,4 +1,4 @@
-"""Utility Tools: search, list projects/areas/tags, show in app, cache stats.
+"""Utility Tools: search, list projects/areas/tags, show in app.
 
 These tools support general operations not tied to a specific GTD stage.
 
@@ -12,7 +12,6 @@ from fastmcp.exceptions import ToolError
 from fastmcp.tools import ToolResult
 
 from . import reader as db
-from .cache import get_cache_stats
 from .formatters import (
     render_area,
     render_project,
@@ -28,7 +27,6 @@ from .input_validation import StatusFilter, status_list, validate_show_id
 from .logging_config import get_logger
 from .models import (
     Area,
-    CacheStats,
     Project,
     ShowInAppResult,
     Tag,
@@ -520,40 +518,6 @@ def register_utility_tools(mcp: FastMCP):
         except Exception:
             logger.error("Error showing in app", exc_info=True)
             _error_result("Failed to show in app. Check server logs for details.")
-
-    @mcp.tool(
-        name="get-cache-stats",
-        annotations=TOOL_ANNOTATIONS["get-cache-stats"],
-        tags=tags_for("get-cache-stats"),
-        timeout=READ_TIMEOUT,
-        output_schema=output_schema_for(ToolEnvelope[CacheStats]),
-    )
-    async def get_cache_statistics(ctx: Context = None) -> ToolResult:
-        """[tasks-gtd] Get cache performance statistics."""
-        stats = get_cache_stats()
-
-        payload = CacheStats(
-            entries=stats["entries"],
-            hits=stats["hits"],
-            misses=stats["misses"],
-            hit_rate=str(stats["hit_rate"]),
-            total_requests=stats["total_requests"],
-        )
-        text_body = (
-            "Cache Statistics:\n"
-            f"- Total entries: {stats['entries']}\n"
-            f"- Cache hits: {stats['hits']}\n"
-            f"- Cache misses: {stats['misses']}\n"
-            f"- Hit rate: {stats['hit_rate']}\n"
-            f"- Total requests: {stats['total_requests']}"
-        )
-        summary = (
-            f"Cache: {stats['entries']} entries, "
-            f"{stats['hit_rate']} hit rate over {stats['total_requests']} requests"
-        )
-        return make_result(
-            data=payload.model_dump(by_alias=True), summary=summary, text=text_body
-        )
 
     @mcp.tool(
         name="triage-insights",

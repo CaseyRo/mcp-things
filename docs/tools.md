@@ -1,6 +1,6 @@
 # Tools
 
-mcp-things exposes 32 tools, grouped by the GTD stage they serve. Tool names
+mcp-things exposes 31 tools, grouped by the GTD stage they serve. Tool names
 are kebab-case. Write tools change Things through its URL scheme; read tools
 query the Things database directly.
 
@@ -465,10 +465,6 @@ Open a specific item or list in the Things app.
 |---|---|---|
 | `id` | yes | Item UUID, or list name: inbox, today, upcoming, anytime, someday, logbook, tomorrow, deadlines, repeating, all-projects, logged-projects |
 
-### `get-cache-stats`
-
-Get cache performance statistics.
-
 ## Batch
 
 ### `bulk-capture`
@@ -553,3 +549,4 @@ See [MIGRATION.md](MIGRATION.md) for details.
 | `update-todo` | `modify-task` |
 | `update-project` | `modify-project` |
 | `show-item` | `show-in-app` |
+| `get-cache-stats` | none; it reported on a cache no read used |

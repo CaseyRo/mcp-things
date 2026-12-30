@@ -3,7 +3,7 @@
 ## The short version
 
 ```
-Reads:   MCP client → FastMCP → things.py → Things SQLite database → cache → response
+Reads:   MCP client → FastMCP → things.py → Things SQLite database → response
 Writes:  MCP client → FastMCP → URL builder → open -g things:///… → Things app
                                            → read-back from SQLite → real thing_id
 ```
@@ -16,9 +16,7 @@ what it does best.
 
 Read tools use [things.py](https://github.com/thingsapi/things.py), which
 queries the Things SQLite database directly. That is fast and needs no running
-UI. Results are cached with a TTL per list (30 s for Inbox and Today, up to
-10 minutes for areas and tags, see `CACHE_TTL` in `cache.py`), and every write
-invalidates the caches it affects.
+UI. Every read queries the database; nothing is cached.
 
 List views (`get-tasks`, `search-tasks`) leave checklists empty for speed.
 Detail views (`get-project`, `focus-mode`, single-item `process-inbox`) load
@@ -80,7 +78,7 @@ src/things_mcp/
 ├── tools_gtd_core.py     # Engage, Capture, Clarify
 ├── tools_gtd_organize.py # Organize
 ├── tools_gtd_reflect.py  # Reflect
-├── tools_utility.py      # Search, lists, cache stats, triage insights
+├── tools_utility.py      # Search, lists, triage insights
 ├── tools_batch.py        # bulk-* tools
 ├── tool_results.py       # make_result / write_result / bulk_result envelopes
 ├── models.py             # Typed payloads
@@ -90,7 +88,6 @@ src/things_mcp/
 ├── repeat.py             # Server-side repeat rules and sweep
 ├── resolvers.py          # Name-to-UUID resolution
 ├── triage_tracker.py     # Triage history and trends
-├── cache.py              # @cached decorator, TTLs
 ├── utils.py              # Circuit breaker, rate limiter
 ├── tag_handler.py        # Creates missing tags
 ├── input_validation.py   # Tag names, UUIDs, lengths

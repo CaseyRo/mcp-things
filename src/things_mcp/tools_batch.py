@@ -18,7 +18,6 @@ from fastmcp.tools import ToolResult
 from pydantic import BaseModel, Field, model_validator
 
 from .applescript_bridge import run_applescript
-from .cache import invalidate_caches_for
 from .input_validation import validate_tag_names, validate_uuid_list
 from .logging_config import get_logger
 from .models import BulkItemError, BulkResult, ToolEnvelope, output_schema_for
@@ -199,8 +198,6 @@ def register_batch_tools(mcp: FastMCP):
                     progress=len(items), total=len(items), message="Capture complete"
                 )
 
-            invalidate_caches_for(["get-inbox", "get-tasks"])
-
             # Record each item in the write overlay for read-your-writes
             # consistency (CDI-1255): the JSON URL scheme returns no UUIDs and
             # Things may not flush to SQLite immediately, so same-session reads
@@ -339,10 +336,6 @@ def register_batch_tools(mcp: FastMCP):
                     message="Tasks completed",
                 )
 
-            invalidate_caches_for(
-                ["get-tasks", "get-today", "get-inbox", "get-anytime"]
-            )
-
             # Track triage actions
             for tid in task_ids:
                 try:
@@ -426,10 +419,6 @@ def register_batch_tools(mcp: FastMCP):
                     total=len(task_ids),
                     message="Tasks canceled",
                 )
-
-            invalidate_caches_for(
-                ["get-tasks", "get-today", "get-inbox", "get-anytime"]
-            )
 
             for tid in task_ids:
                 try:
@@ -549,10 +538,6 @@ def register_batch_tools(mcp: FastMCP):
                         )
                     )
                     logger.warning(f"Failed to modify task {tid}")
-
-            invalidate_caches_for(
-                ["get-tasks", "get-today", "get-inbox", "get-anytime"]
-            )
 
             changes = []
             if when:
@@ -922,10 +907,6 @@ def register_batch_tools(mcp: FastMCP):
                             reason=str(e),
                         )
                     )
-
-            invalidate_caches_for(
-                ["get-tasks", "get-today", "get-inbox", "get-anytime", "get-projects"]
-            )
 
             # Build summary
             action_counts: dict[str, int] = {}

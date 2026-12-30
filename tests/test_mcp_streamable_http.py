@@ -53,12 +53,12 @@ class TestStreamableHTTPTransport:
     @pytest.mark.asyncio
     async def test_tool_invocation(self, mcp_client):
         """A tool call returns both the text and the structured result."""
-        response = await mcp_client.call_tool("get-cache-stats")
+        response = await mcp_client.call_tool("triage-insights")
 
         result = response["result"]
         assert result["content"][0]["type"] == "text"
-        assert "Cache Statistics" in result["content"][0]["text"]
-        assert "hit_rate" in result["structuredContent"]["data"]
+        assert result["content"][0]["text"]
+        assert "period_days" in result["structuredContent"]["data"]
 
     @pytest.mark.asyncio
     async def test_tool_invocation_optional_params(self, mcp_client):

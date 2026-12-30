@@ -15,7 +15,6 @@ from fastmcp.exceptions import ToolError
 from fastmcp.tools import ToolResult
 
 from . import reader as db
-from .cache import invalidate_caches_for
 from .formatters import render_todo, status_of, to_dict_todo
 from .input_validation import ALL_STATUSES, StatusFilter, status_list
 from .logging_config import get_logger
@@ -600,11 +599,6 @@ def register_gtd_core_tools(mcp: FastMCP):
             if not success:
                 _error_result("Failed to complete task")
 
-            # Invalidate caches
-            invalidate_caches_for(
-                ["get-tasks", "get-today", "get-inbox", "get-anytime"]
-            )
-
             # Track triage action
             try:
                 task_data = db.get(task_id) or {}
@@ -689,8 +683,6 @@ def register_gtd_core_tools(mcp: FastMCP):
 
             if not success:
                 _error_result("Failed to capture task")
-
-            invalidate_caches_for(["get-inbox", "get-tasks"])
 
             # Record in the write overlay so this item is visible to same-session
             # reads (search-tasks / get-tasks / fuzzy task_title) before Things
@@ -1001,8 +993,6 @@ def register_gtd_core_tools(mcp: FastMCP):
             # Delete/cancel the original task
             cancel_url = update_todo(id=task_id, canceled=True)
             execute_url(cancel_url)
-
-            invalidate_caches_for(["get-inbox", "get-projects", "get-tasks"])
 
             # Track triage action
             try:
