@@ -24,6 +24,12 @@ return shapes are unchanged.
 
 import mcp.types as types
 
+# Tool time limits in seconds. The tools block while they work, so a limit stops
+# nothing early: fastmcp only throws a late answer away. Hence just under the
+# portal's own limit of about 60 s.
+READ_TIMEOUT = 45
+WRITE_TIMEOUT = 50
+
 # ---------------------------------------------------------------------------
 # Annotation factories — one ToolAnnotations per tool so each carries its own
 # human-friendly `title`. The boolean hints below mirror the four buckets the

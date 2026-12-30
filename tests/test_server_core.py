@@ -5,9 +5,11 @@ survive ``ClientCompatibilityMiddleware.on_call_tool`` so the clear is not
 silently swallowed before reaching the tool handler.
 """
 
+import time
 from types import SimpleNamespace
 
 import pytest
+from fastmcp import Client, FastMCP
 
 from things_mcp.server_core import ClientCompatibilityMiddleware
 
@@ -71,3 +73,22 @@ async def test_n8n_extra_params_stripped_but_sentinel_kept():
     assert "sessionId" not in captured["args"]
     # The clear-sentinel is preserved alongside the n8n-param strip.
     assert captured["args"]["deadline"] == "none"
+
+
+@pytest.mark.parametrize(
+    ("name", "warns"), [("modify-task", True), ("search-tasks", False)]
+)
+async def test_late_write_is_not_reported_as_not_done(name, warns):
+    """The tools block, so a late answer comes from a call that did its work."""
+    server = FastMCP("t", middleware=[ClientCompatibilityMiddleware()])
+
+    @server.tool(name=name, timeout=0.01)
+    async def late() -> str:
+        time.sleep(0.05)
+        return "done"
+
+    async with Client(server) as client:
+        result = await client.call_tool(name, {}, raise_on_error=False)
+    text = result.content[0].text
+    assert result.is_error and "timed out" in text
+    assert ("may still have been made" in text) is warns

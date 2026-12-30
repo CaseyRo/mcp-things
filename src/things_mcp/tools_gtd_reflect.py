@@ -12,7 +12,7 @@ from .formatters import to_dict_todo
 from .logging_config import get_logger
 from .models import ReviewReport, ToolEnvelope, output_schema_for
 from .settings import get_dashboard_url
-from .tool_annotations import TOOL_ANNOTATIONS, tags_for
+from .tool_annotations import READ_TIMEOUT, TOOL_ANNOTATIONS, tags_for
 from .tool_results import make_result
 from .triage_tracker import triage_tracker
 
@@ -31,7 +31,7 @@ def register_gtd_reflect_tools(mcp: FastMCP):
         name="daily-review",
         annotations=TOOL_ANNOTATIONS["daily-review"],
         tags=tags_for("daily-review"),
-        timeout=5,
+        timeout=READ_TIMEOUT,
         output_schema=output_schema_for(ToolEnvelope[ReviewReport]),
     )
     async def daily_review(ctx: Context = None) -> ToolResult:
@@ -166,7 +166,7 @@ def register_gtd_reflect_tools(mcp: FastMCP):
         name="weekly-review",
         annotations=TOOL_ANNOTATIONS["weekly-review"],
         tags=tags_for("weekly-review"),
-        timeout=10,
+        timeout=READ_TIMEOUT,
         output_schema=output_schema_for(ToolEnvelope[ReviewReport]),
     )
     async def weekly_review(ctx: Context = None) -> ToolResult:

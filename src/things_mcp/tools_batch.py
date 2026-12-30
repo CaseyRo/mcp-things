@@ -25,7 +25,7 @@ from .models import BulkItemError, BulkResult, ToolEnvelope, output_schema_for
 from .reader import read_back
 from .resolvers import resolve_list_id
 from .tag_handler import ensure_tags_exist
-from .tool_annotations import TOOL_ANNOTATIONS, tags_for
+from .tool_annotations import TOOL_ANNOTATIONS, WRITE_TIMEOUT, tags_for
 from .tool_results import bulk_result, readback
 from .triage_tracker import triage_tracker
 from .url_scheme import (
@@ -132,7 +132,7 @@ def register_batch_tools(mcp: FastMCP):
         name="bulk-capture",
         annotations=TOOL_ANNOTATIONS["bulk-capture"],
         tags=tags_for("bulk-capture"),
-        timeout=30,
+        timeout=WRITE_TIMEOUT,
         output_schema=output_schema_for(ToolEnvelope[BulkResult]),
     )
     async def bulk_capture(
@@ -271,7 +271,7 @@ def register_batch_tools(mcp: FastMCP):
         name="bulk-complete",
         annotations=TOOL_ANNOTATIONS["bulk-complete"],
         tags=tags_for("bulk-complete"),
-        timeout=30,
+        timeout=WRITE_TIMEOUT,
         output_schema=output_schema_for(ToolEnvelope[BulkResult]),
     )
     async def bulk_complete(
@@ -379,7 +379,7 @@ def register_batch_tools(mcp: FastMCP):
         name="bulk-cancel",
         annotations=TOOL_ANNOTATIONS["bulk-cancel"],
         tags=tags_for("bulk-cancel"),
-        timeout=30,
+        timeout=WRITE_TIMEOUT,
         output_schema=output_schema_for(ToolEnvelope[BulkResult]),
     )
     async def bulk_cancel(
@@ -466,7 +466,7 @@ def register_batch_tools(mcp: FastMCP):
         name="bulk-modify",
         annotations=TOOL_ANNOTATIONS["bulk-modify"],
         tags=tags_for("bulk-modify"),
-        timeout=30,
+        timeout=WRITE_TIMEOUT,
         output_schema=output_schema_for(ToolEnvelope[BulkResult]),
     )
     async def bulk_modify(

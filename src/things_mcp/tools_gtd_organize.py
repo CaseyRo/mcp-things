@@ -22,7 +22,7 @@ from .reader import read_back
 from .repeat import Rule, parse_rule, with_rule
 from .resolvers import resolve_list_id
 from .tag_handler import ensure_tags_exist
-from .tool_annotations import TOOL_ANNOTATIONS, tags_for
+from .tool_annotations import TOOL_ANNOTATIONS, WRITE_TIMEOUT, tags_for
 from .tool_results import readback, write_result
 from .triage_tracker import triage_tracker
 from .url_scheme import (
@@ -254,7 +254,7 @@ def register_gtd_organize_tools(mcp: FastMCP):
         name="schedule-task",
         annotations=TOOL_ANNOTATIONS["schedule-task"],
         tags=tags_for("schedule-task"),
-        timeout=30,
+        timeout=WRITE_TIMEOUT,
         output_schema=output_schema_for(ToolEnvelope[WriteResult]),
     )
     async def schedule_task(
@@ -395,7 +395,7 @@ def register_gtd_organize_tools(mcp: FastMCP):
         name="delegate-task",
         annotations=TOOL_ANNOTATIONS["delegate-task"],
         tags=tags_for("delegate-task"),
-        timeout=30,
+        timeout=WRITE_TIMEOUT,
         output_schema=output_schema_for(ToolEnvelope[WriteResult]),
     )
     async def delegate_task(
@@ -510,7 +510,7 @@ def register_gtd_organize_tools(mcp: FastMCP):
         name="defer-task",
         annotations=TOOL_ANNOTATIONS["defer-task"],
         tags=tags_for("defer-task"),
-        timeout=30,
+        timeout=WRITE_TIMEOUT,
         output_schema=output_schema_for(ToolEnvelope[WriteResult]),
     )
     async def defer_task(
@@ -642,7 +642,7 @@ def register_gtd_organize_tools(mcp: FastMCP):
         name="plan-project",
         annotations=TOOL_ANNOTATIONS["plan-project"],
         tags=tags_for("plan-project"),
-        timeout=30,
+        timeout=WRITE_TIMEOUT,
         output_schema=output_schema_for(ToolEnvelope[WriteResult]),
     )
     async def plan_project(
@@ -743,7 +743,7 @@ def register_gtd_organize_tools(mcp: FastMCP):
         name="modify-task",
         annotations=TOOL_ANNOTATIONS["modify-task"],
         tags=tags_for("modify-task"),
-        timeout=30,
+        timeout=WRITE_TIMEOUT,
         output_schema=output_schema_for(ToolEnvelope[WriteResult]),
     )
     async def modify_task(
@@ -1053,7 +1053,7 @@ def register_gtd_organize_tools(mcp: FastMCP):
         name="create-area",
         annotations=TOOL_ANNOTATIONS["create-area"],
         tags=tags_for("create-area"),
-        timeout=30,
+        timeout=WRITE_TIMEOUT,
         output_schema=output_schema_for(ToolEnvelope[WriteResult]),
     )
     async def create_area(
@@ -1167,7 +1167,7 @@ def register_gtd_organize_tools(mcp: FastMCP):
         name="modify-project",
         annotations=TOOL_ANNOTATIONS["modify-project"],
         tags=tags_for("modify-project"),
-        timeout=30,
+        timeout=WRITE_TIMEOUT,
         output_schema=output_schema_for(ToolEnvelope[WriteResult]),
     )
     async def modify_project(
@@ -1320,7 +1320,7 @@ def register_gtd_organize_tools(mcp: FastMCP):
         name="modify-area",
         annotations=TOOL_ANNOTATIONS["modify-area"],
         tags=tags_for("modify-area"),
-        timeout=30,
+        timeout=WRITE_TIMEOUT,
         output_schema=output_schema_for(ToolEnvelope[WriteResult]),
     )
     async def modify_area(
@@ -1415,7 +1415,7 @@ def register_gtd_organize_tools(mcp: FastMCP):
         name="delete-area",
         annotations=TOOL_ANNOTATIONS["delete-area"],
         tags=tags_for("delete-area"),
-        timeout=30,
+        timeout=WRITE_TIMEOUT,
         output_schema=output_schema_for(ToolEnvelope[WriteResult]),
     )
     async def delete_area(

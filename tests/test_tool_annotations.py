@@ -153,6 +153,15 @@ async def test_write_tools_never_read_only():
     assert not offenders, f"Write tools wrongly marked readOnly: {offenders}"
 
 
+@pytest.mark.asyncio
+async def test_time_limits_leave_room_for_a_slow_answer():
+    """fastmcp throws a late answer away; reads were measured at up to 45 s."""
+    tools = await _tools_by_name()
+    for name, tool in tools.items():
+        least = 45 if name in READ_ONLY_TOOLS else 50
+        assert least <= tool.timeout <= 60, f"{name}: {tool.timeout}s"
+
+
 # ---------------------------------------------------------------------------
 # Source-of-truth maps stay in lockstep with the registered tool set
 # ---------------------------------------------------------------------------

@@ -37,7 +37,7 @@ Clarify), `tools_gtd_organize.py`, `tools_gtd_reflect.py`, `tools_utility.py`,
     name="kebab-case-name",
     annotations=TOOL_ANNOTATIONS["kebab-case-name"],
     tags=tags_for("kebab-case-name"),
-    timeout=5,  # 30 for write tools
+    timeout=READ_TIMEOUT,  # WRITE_TIMEOUT for write tools
     output_schema=output_schema_for(ToolEnvelope[list[Todo]]),
 )
 async def tool_name(param: str, optional_param: str | None = None, ctx: Context = None) -> ToolResult:

@@ -89,7 +89,7 @@ src/things_mcp/
 - **Return shape**: Every tool returns a `ToolResult` built via `make_result(...)`, `write_result(...)`, or `bulk_result(...)` from `tool_results.py`. The structured payload is a `ToolEnvelope[DataT]` with three fields — `data` (typed payload), `summary` (one-sentence headline), `meta` (free-form bag for warnings/truncation/cache info). The text block is always explicit; FastMCP's auto-derived text would emit raw JSON and regress text-only clients.
 - **Error handling**: Raise `ToolError("message")` for failures. MCP's protocol-level `isError: true` is the source of truth — the envelope deliberately has no `ok` / `success` field.
 - **Progress**: Batch tools report progress with `await ctx.report_progress(...)`; operational logging goes through `get_logger(__name__)`, not the MCP context
-- **Tool timeouts**: Write tools use `timeout=30`, read tools use `timeout=5`
+- **Tool timeouts**: Write tools use `timeout=WRITE_TIMEOUT` (50 s), read tools use `timeout=READ_TIMEOUT` (45 s), both from `tool_annotations.py`. Tools block while they work, so fastmcp cannot stop them early: it only throws the late answer away
 - **Caching**: Use `@cached(ttl=CACHE_TTL.get("operation", 30))` for read operations
 - **Logging**: Use `get_logger(__name__)`, redact sensitive data (never log task titles/notes)
 - **Tags**: Call `ensure_tags_exist(tags)` before using tags in write operations

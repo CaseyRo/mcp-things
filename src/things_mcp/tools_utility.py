@@ -40,7 +40,7 @@ from .models import (
 )
 from .resolvers import resolve_item
 from .settings import get_dashboard_url
-from .tool_annotations import TOOL_ANNOTATIONS, tags_for
+from .tool_annotations import READ_TIMEOUT, TOOL_ANNOTATIONS, tags_for
 from .tool_results import make_result
 from .triage_tracker import triage_tracker
 from .url_scheme import launch_things, show
@@ -61,7 +61,7 @@ def register_utility_tools(mcp: FastMCP):
         name="search-tasks",
         annotations=TOOL_ANNOTATIONS["search-tasks"],
         tags=tags_for("search-tasks"),
-        timeout=5,
+        timeout=READ_TIMEOUT,
         output_schema=output_schema_for(ToolEnvelope[list[Todo]]),
     )
     async def search_tasks(
@@ -209,7 +209,7 @@ def register_utility_tools(mcp: FastMCP):
         name="get-projects",
         annotations=TOOL_ANNOTATIONS["get-projects"],
         tags=tags_for("get-projects"),
-        timeout=5,
+        timeout=READ_TIMEOUT,
         output_schema=output_schema_for(ToolEnvelope[list[Project]]),
     )
     async def get_projects(
@@ -249,7 +249,7 @@ def register_utility_tools(mcp: FastMCP):
         name="get-areas",
         annotations=TOOL_ANNOTATIONS["get-areas"],
         tags=tags_for("get-areas"),
-        timeout=5,
+        timeout=READ_TIMEOUT,
         output_schema=output_schema_for(ToolEnvelope[list[Area]]),
     )
     async def get_areas(
@@ -285,7 +285,7 @@ def register_utility_tools(mcp: FastMCP):
         name="get-project",
         annotations=TOOL_ANNOTATIONS["get-project"],
         tags=tags_for("get-project"),
-        timeout=5,
+        timeout=READ_TIMEOUT,
         output_schema=output_schema_for(ToolEnvelope[Project]),
     )
     async def get_project(name_or_uuid: str, ctx: Context = None) -> ToolResult:
@@ -385,7 +385,7 @@ def register_utility_tools(mcp: FastMCP):
         name="get-area",
         annotations=TOOL_ANNOTATIONS["get-area"],
         tags=tags_for("get-area"),
-        timeout=5,
+        timeout=READ_TIMEOUT,
         output_schema=output_schema_for(ToolEnvelope[Area]),
     )
     async def get_area(
@@ -462,7 +462,7 @@ def register_utility_tools(mcp: FastMCP):
         name="get-tags",
         annotations=TOOL_ANNOTATIONS["get-tags"],
         tags=tags_for("get-tags"),
-        timeout=5,
+        timeout=READ_TIMEOUT,
         output_schema=output_schema_for(ToolEnvelope[list[Tag]]),
     )
     async def get_tags(include_items: bool = False, ctx: Context = None) -> ToolResult:
@@ -485,7 +485,7 @@ def register_utility_tools(mcp: FastMCP):
         name="show-in-app",
         annotations=TOOL_ANNOTATIONS["show-in-app"],
         tags=tags_for("show-in-app"),
-        timeout=10,
+        timeout=READ_TIMEOUT,
         output_schema=output_schema_for(ToolEnvelope[ShowInAppResult]),
     )
     async def show_in_app(
@@ -525,7 +525,7 @@ def register_utility_tools(mcp: FastMCP):
         name="get-cache-stats",
         annotations=TOOL_ANNOTATIONS["get-cache-stats"],
         tags=tags_for("get-cache-stats"),
-        timeout=5,
+        timeout=READ_TIMEOUT,
         output_schema=output_schema_for(ToolEnvelope[CacheStats]),
     )
     async def get_cache_statistics(ctx: Context = None) -> ToolResult:
@@ -559,7 +559,7 @@ def register_utility_tools(mcp: FastMCP):
         name="triage-insights",
         annotations=TOOL_ANNOTATIONS["triage-insights"],
         tags=tags_for("triage-insights"),
-        timeout=5,
+        timeout=READ_TIMEOUT,
         output_schema=output_schema_for(ToolEnvelope[TriageInsights]),
     )
     async def triage_insights_tool(

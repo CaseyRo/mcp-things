@@ -30,7 +30,7 @@ from .models import (
 from .reader import read_back
 from .settings import get_dashboard_url
 from .tag_handler import ensure_tags_exist
-from .tool_annotations import TOOL_ANNOTATIONS, tags_for
+from .tool_annotations import READ_TIMEOUT, TOOL_ANNOTATIONS, WRITE_TIMEOUT, tags_for
 from .tool_results import make_result, readback, write_result
 from .triage_tracker import triage_tracker
 from .url_scheme import (
@@ -72,7 +72,7 @@ def register_gtd_core_tools(mcp: FastMCP):
         name="get-tasks",
         annotations=TOOL_ANNOTATIONS["get-tasks"],
         tags=tags_for("get-tasks"),
-        timeout=5,
+        timeout=READ_TIMEOUT,
         output_schema=output_schema_for(ToolEnvelope[list[Todo]]),
     )
     async def get_tasks(
@@ -329,7 +329,7 @@ def register_gtd_core_tools(mcp: FastMCP):
         name="focus-mode",
         annotations=TOOL_ANNOTATIONS["focus-mode"],
         tags=tags_for("focus-mode"),
-        timeout=5,
+        timeout=READ_TIMEOUT,
         output_schema=output_schema_for(ToolEnvelope[FocusResult]),
     )
     async def focus_mode(
@@ -491,7 +491,7 @@ def register_gtd_core_tools(mcp: FastMCP):
         name="complete-task",
         annotations=TOOL_ANNOTATIONS["complete-task"],
         tags=tags_for("complete-task"),
-        timeout=30,
+        timeout=WRITE_TIMEOUT,
         output_schema=output_schema_for(ToolEnvelope[WriteResult]),
     )
     async def complete_task(
@@ -640,7 +640,7 @@ def register_gtd_core_tools(mcp: FastMCP):
         name="capture-task",
         annotations=TOOL_ANNOTATIONS["capture-task"],
         tags=tags_for("capture-task"),
-        timeout=30,
+        timeout=WRITE_TIMEOUT,
         output_schema=output_schema_for(ToolEnvelope[WriteResult]),
     )
     async def capture_task(
@@ -732,7 +732,7 @@ def register_gtd_core_tools(mcp: FastMCP):
         name="process-inbox",
         annotations=TOOL_ANNOTATIONS["process-inbox"],
         tags=tags_for("process-inbox"),
-        timeout=5,
+        timeout=READ_TIMEOUT,
         output_schema=output_schema_for(ToolEnvelope[list[SweepItem]]),
     )
     async def process_inbox(
@@ -923,7 +923,7 @@ def register_gtd_core_tools(mcp: FastMCP):
         name="convert-to-project",
         annotations=TOOL_ANNOTATIONS["convert-to-project"],
         tags=tags_for("convert-to-project"),
-        timeout=30,
+        timeout=WRITE_TIMEOUT,
         output_schema=output_schema_for(ToolEnvelope[WriteResult]),
     )
     async def convert_to_project(

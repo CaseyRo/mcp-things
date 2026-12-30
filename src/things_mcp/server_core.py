@@ -21,6 +21,7 @@ from fastmcp.server.middleware import Middleware
 from .guest import GuestMiddleware
 from .logging_config import get_logger
 from .settings import get_settings
+from .tool_annotations import tags_for
 from .usage import UsageMiddleware
 
 logger = get_logger(__name__)
@@ -446,9 +447,15 @@ class ClientCompatibilityMiddleware(Middleware):
             if tool_name:
                 server_stats.record_tool_call(tool_name, success=True)
             return result
-        except Exception:
+        except Exception as exc:
             if tool_name:
                 server_stats.record_tool_call(tool_name, success=False)
+            # fastmcp drops a late answer, but the write behind it may have landed.
+            if "execution timed out" in str(exc) and "write" in tags_for(tool_name):
+                raise ToolError(
+                    f"{exc}. The change may still have been made in Things: "
+                    "read it back before you retry."
+                ) from exc
             raise
 
 
