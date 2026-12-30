@@ -7,9 +7,9 @@ from unittest import mock
 import pytest
 from fastmcp.exceptions import ToolError
 
-from tests.conftest import create_mock_todo, tool_text
+from tests.conftest import create_mock_project, create_mock_todo, tool_text
 from things_mcp.tools_gtd_organize import ChecklistRename, edit_checklist
-from things_mcp.url_scheme import update_checklist_json, update_todo
+from things_mcp.url_scheme import build_update, update_checklist_json, update_todo
 
 ITEMS = [
     {"title": "Mon 23.11: re-check", "status": "incomplete", "uuid": "c1"},
@@ -172,11 +172,12 @@ class TestBulkCompleteMerge:
     @pytest.fixture(autouse=True)
     def setup(self, mock_things, mock_utils, monkeypatch):
         self.things = mock_things
-        self.urls = []
+        self.sent = []
         monkeypatch.setattr(
-            "things_mcp.tools_batch.execute_url",
-            lambda url: self.urls.append(url) or True,
+            "things_mcp.tools_batch.execute_json",
+            lambda updates: self.sent.append(updates) or True,
         )
+        monkeypatch.setattr("things_mcp.reader.READBACK_DELAYS", (0,))
         self.script = mock.Mock(return_value="ok")
         monkeypatch.setattr("things_mcp.tools_batch.run_applescript", self.script)
         monkeypatch.setattr(
@@ -199,7 +200,41 @@ class TestBulkCompleteMerge:
         result = await self.bulk_complete(task_title="milk", completion_notes="done")
         assert result.structured_content["data"]["succeeded_ids"] == ["abc123"]
         assert "abc123" in self.script.call_args[0][0]
-        assert _params(self.urls[0])["append-notes"] == "\n[Completed] done"
+        assert self.sent == [
+            [build_update("abc123", {"append-notes": "\n[Completed] done"})]
+        ]
+
+    @pytest.mark.asyncio
+    async def test_notes_go_in_one_url_and_are_read_back(self):
+        rows = {
+            "todo-01": create_mock_todo(uuid_str="todo-01", title="One"),
+            "todo-02": create_mock_todo(uuid_str="todo-02", title="Two"),
+            "proj-01": create_mock_project(uuid_str="proj-01", title="Three"),
+        }
+        self.things.get.side_effect = rows.get
+
+        def script(_):  # by now Things has the notes, except on todo-02
+            for tid in ("todo-01", "proj-01"):
+                rows[tid] = {**rows[tid], "notes": "[Completed] done"}
+
+        self.script.side_effect = script
+        ids = [*rows, "gone-01"]
+        result = await self.bulk_complete(task_ids=ids, completion_notes="done")
+        assert [[(u["id"], u["type"]) for u in url] for url in self.sent] == [
+            [("todo-01", "to-do"), ("todo-02", "to-do"), ("proj-01", "project")]
+        ]
+        assert result.structured_content["meta"] == {
+            "notes_unconfirmed": ["todo-02", "gone-01"]
+        }
+        assert "notes not confirmed yet on 2" in result.structured_content["summary"]
+
+    @pytest.mark.asyncio
+    async def test_unsent_notes_complete_nothing(self, monkeypatch):
+        monkeypatch.setattr("things_mcp.tools_batch.execute_json", lambda _u: False)
+        self.things.get.return_value = create_mock_todo(uuid_str="abc123")
+        with pytest.raises(ToolError, match="no task was completed"):
+            await self.bulk_complete(task_ids=["abc123"], completion_notes="done")
+        self.script.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_needs_ids_or_title(self):

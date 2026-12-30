@@ -4,6 +4,8 @@ From here on, versions are git tags (`v*`), cut by the release workflow; entries
 
 ## Unreleased
 
+- feat(bulk-modify): `changes` takes a different change per task (`add_notes`, `when`, `deadline`, `add_tags`, `project`, `area`). Every bulk-modify now goes out as one `things:///json` update list instead of one URL per task two seconds apart, and is read back: `meta.unconfirmed` lists what Things does not show yet, which is neither a success nor a failure. Project ids and unknown ids are refused instead of reported as modified, and `when` no longer takes `none` or an empty string (use `modify-task` to clear a date).
+- fix(bulk-complete): `completion_notes` go out as one update list too, and are read back.
 - perf: one check per write that Things runs (was two), and one question per tag instead of reading the name of every tag.
 - fix: `osascript` may take 40 s (15 s for the check that Things runs); it had no limit and could hang the server. A script that fails or is cut off is read back: bulk-complete, bulk-cancel and bulk-triage report per task what was done, and the area tools say that the change may have been made.
 - removed: `get-cache-stats` and the read cache behind it. No read ever used the cache, so the tool could only report zeros.

@@ -83,7 +83,7 @@ Every `ToolResult` returned by a tool MUST include exactly one `TextContent` ent
 
 ### Requirement: Bulk tools SHALL report per-item success and failure
 
-Bulk tools (`bulk-capture`, `bulk-complete`, `bulk-cancel`, `bulk-modify`, `bulk-triage`) SHALL return `data` of type `BulkResult` containing `requested`, `succeeded`, `failed`, `succeeded_ids`, `failed_ids`, `errors`, and (for `bulk-triage`) `by_action`. The `errors` array MUST contain one `BulkItemError` per failure with `task_id` (or `null` for batch-level failures), `action`, and human-readable `reason`. Aggregate counts (`succeeded`, `failed`) MUST equal the sum of per-item outcomes plus any batch-level failure counts.
+Bulk tools (`bulk-capture`, `bulk-complete`, `bulk-cancel`, `bulk-modify`, `bulk-triage`) SHALL return `data` of type `BulkResult` containing `requested`, `succeeded`, `failed`, `succeeded_ids`, `failed_ids`, `errors`, and (for `bulk-triage`) `by_action`. The `errors` array MUST contain one `BulkItemError` per failure with `task_id` (or `null` for batch-level failures), `action`, and human-readable `reason`. Aggregate counts (`succeeded`, `failed`) MUST equal the sum of per-item outcomes plus any batch-level failure counts. An update that was sent but is not visible when read back is neither: it MUST be listed in `meta`, never reported as failed.
 
 #### Scenario: bulk-complete reports which IDs failed
 
@@ -94,6 +94,13 @@ Bulk tools (`bulk-capture`, `bulk-complete`, `bulk-cancel`, `bulk-modify`, `bulk
 - **AND** `data.succeeded_ids == ["A", "C"]`
 - **AND** `data.failed_ids == ["B"]`
 - **AND** `data.errors` contains one entry with `task_id == "B"`, `action == "complete"`, and a non-empty `reason`
+
+#### Scenario: bulk-modify cannot see an update yet
+
+- **WHEN** a client calls `bulk-modify` on tasks A and B, both updates are sent, and reading them back shows only A's change within the window
+- **THEN** `data.succeeded_ids == ["A"]`
+- **AND** `data.failed == 0`, because B's change may still land
+- **AND** `meta.unconfirmed` lists B with the fields Things does not show yet
 
 #### Scenario: bulk-triage groups counts by action
 

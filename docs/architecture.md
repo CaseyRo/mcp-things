@@ -33,6 +33,9 @@ stays in the background. The URL scheme returns nothing, which shapes the rest:
   after the call started (0.25 s steps, about 3.5 s in total). Found: the response carries the
   real `thing_id`. Not found yet: `thing_id` is `null`, which means "not yet confirmed", never
   "failed".
+- **Bulk changes** go out as one `things:///json` list of update operations, because URLs are
+  spaced two seconds apart. The tasks are then read back the same way; what is not visible yet
+  is reported as "sent, not confirmed".
 - **Tags.** Missing tags are created first (`tag_handler.py`), because the URL scheme silently
   drops unknown tags.
 - **AppleScript** covers what the URL scheme cannot, mainly area operations.

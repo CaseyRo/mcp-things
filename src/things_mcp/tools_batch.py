@@ -4,7 +4,7 @@ The `bulk-*` prefix denotes the N-item version of a singular tool:
 - bulk-capture = N x capture-task (uses Things JSON URL scheme, 1 URL open)
 - bulk-complete = N x complete-task (single AppleScript with UUID loop)
 - bulk-cancel = N x modify-task(canceled=True) (single AppleScript with UUID loop)
-- bulk-modify = N x modify-task (single AppleScript, uniform changes)
+- bulk-modify = N x modify-task (one JSON update list, 1 URL open, then a read-back)
 - bulk-triage = N x (complete|cancel|defer|schedule|delegate|assign) grouped by action
 """
 
@@ -12,26 +12,35 @@ import asyncio
 import time
 from collections.abc import Callable
 from contextlib import suppress
+from datetime import date
+from functools import cache, partial
 from typing import Annotated, Any, Literal
 
 import things
 from fastmcp import Context, FastMCP
 from fastmcp.exceptions import ToolError
 from fastmcp.tools import ToolResult
-from pydantic import BaseModel, Field, model_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
 
 from . import reader as db
 from .applescript_bridge import AppleScriptTimeout, run_applescript
-from .input_validation import validate_tag_names, validate_uuid_list
+from .formatters import to_dict_todo
+from .input_validation import (
+    validate_notes_length,
+    validate_tag_names,
+    validate_uuid_list,
+)
 from .logging_config import get_logger
 from .models import BulkItemError, BulkResult, ToolEnvelope, output_schema_for
 from .resolvers import resolve_list_id
 from .tag_handler import ensure_tags_exist
 from .tool_annotations import TOOL_ANNOTATIONS, WRITE_TIMEOUT, tags_for
-from .tool_results import bulk_result, readback
+from .tool_results import _iso, bulk_result, readback, unapplied
+from .tools_gtd_organize import _normalize_clearable_date
 from .triage_tracker import triage_tracker
 from .url_scheme import (
     build_todo_object,
+    build_update,
     execute_json,
     execute_url,
     launch_things,
@@ -98,6 +107,38 @@ class TriageDecision(BaseModel):
         if self.action == "assign" and not self.project:
             raise ValueError("'project' is required for action='assign'")
         return self
+
+
+class TaskChange(BaseModel):
+    """What to change on one task; fields left out stay as they are."""
+
+    # A field this tool does not know must fail, not be dropped silently.
+    model_config = ConfigDict(extra="forbid")
+
+    task_id: str = Field(
+        ...,
+        # Callers often use the names it has in the results
+        validation_alias=AliasChoices("task_id", "id", "uuid"),
+        description="UUID of the task",
+    )
+    add_notes: str | None = Field(
+        None, description="Text to append to the notes (Markdown)"
+    )
+    when: str | None = Field(
+        None,
+        description=(
+            "today, tomorrow, evening, anytime, someday, or YYYY-MM-DD; "
+            "add @HH:MM for a reminder"
+        ),
+    )
+    deadline: date | None = Field(None, description="Deadline in YYYY-MM-DD format")
+    add_tags: list[str] | None = Field(None, description="Tags to add")
+    project: str | None = Field(
+        None, description="Move to this project (name or UUID); not with area"
+    )
+    area: str | None = Field(
+        None, description="Move to this area (name or UUID); not with project"
+    )
 
 
 def _error_result(message: str):
@@ -197,6 +238,7 @@ def _status_result(
     errors: list[BulkItemError],
     titles: dict[str, str],
     retry: str = "Retrying is safe.",
+    notes_missing: list[str] | None = None,
 ) -> ToolResult:
     """The bulk-complete / bulk-cancel answer, from what `_set_status` returned."""
     status = _STATUS[action]
@@ -212,6 +254,12 @@ def _status_result(
         text += f"\n\nNot {status}: {errors[0].reason}. {retry}\n" + "\n".join(
             f"- {titles.get(e.task_id, e.task_id)} ({e.task_id})" for e in errors
         )
+    if notes_missing:
+        summary += f"; notes not confirmed yet on {len(notes_missing)}"
+        text += (
+            "\n\nNotes sent, but Things does not show them yet. Look before you "
+            "add them again:\n"
+        ) + "\n".join(f"- {titles.get(tid, tid)} ({tid})" for tid in notes_missing)
     return bulk_result(
         requested=len(done) + len(errors),
         succeeded_ids=done,
@@ -220,7 +268,83 @@ def _status_result(
         summary=f"{summary}.",
         text=text,
         by_action={action: len(done)},
+        meta={"notes_unconfirmed": notes_missing} if notes_missing else None,
     )
+
+
+def _check_change(change: TaskChange) -> None:
+    """Refuse a change that cannot do what it says, before anything is sent."""
+    if change.project and change.area:
+        _error_result(
+            "Provide project OR area, not both — they are mutually exclusive."
+        )
+    if change.when is not None and _normalize_clearable_date(change.when) == "":
+        # The Things docs describe clearing for the update URL, not for JSON.
+        _error_result("bulk-modify cannot clear a date; use modify-task(when='none').")
+    if not _describe(change):
+        _error_result(
+            "Provide at least one modification "
+            "(when, add_tags, project or area; in changes also add_notes or deadline)."
+        )
+    validate_notes_length(change.add_notes)
+    validate_tag_names(change.add_tags)
+
+
+def _describe(change: TaskChange) -> list[str]:
+    """What a change does, in words."""
+    parts = []
+    if change.add_notes:
+        parts.append("note added")
+    if change.when:
+        parts.append(f"scheduled to {change.when}")
+    if change.deadline:
+        parts.append(f"deadline {change.deadline}")
+    if change.add_tags:
+        parts.append(f"tagged with {', '.join(change.add_tags)}")
+    if change.project:
+        parts.append(f"moved to project {change.project}")
+    if change.area:
+        parts.append(f"moved to area {change.area}")
+    return parts
+
+
+# `when` values that unapplied() can compare; "next monday" is not one of them
+_WHEN_WORDS = {"today", "tomorrow", "evening", "anytime", "someday"}
+
+
+def _not_shown(
+    change: TaskChange,
+    list_id: str | None,
+    before: dict[str, Any],
+    row: dict[str, Any],
+) -> list[str]:
+    """The parts of a change that the row read back does not show."""
+    if not row:
+        return ["the task cannot be read back"]
+    if row.get("heading") and not row.get("project"):
+        # A to-do under a heading has its project on the heading
+        heading = things.get(row["heading"]) or {}
+        row = {**row, "project": heading.get("project")}
+    misses = unapplied(
+        to_dict_todo(row),
+        list_id=list_id,
+        list_type="area" if change.area else "project",
+        tags=change.add_tags,
+        when=change.when,
+        deadline=change.deadline and change.deadline.isoformat(),
+    )
+
+    def count(notes: str | None) -> int:
+        # Whitespace may come back different; the text itself does not
+        return " ".join((notes or "").split()).count(" ".join(change.add_notes.split()))
+
+    if change.add_notes and count(row.get("notes")) <= count(before.get("notes")):
+        misses.append("add_notes (not in the notes yet)")
+    day = (change.when or "").partition("@")[0].strip().lower()
+    free_form = day and day not in _WHEN_WORDS and not _iso(day)
+    if free_form and row.get("modified") == before.get("modified"):
+        misses.append("when (nothing changed yet)")
+    return misses
 
 
 def register_batch_tools(mcp: FastMCP):
@@ -404,15 +528,28 @@ def register_batch_tools(mcp: FastMCP):
             _ensure_things_running()
             titles = _prefetch_titles(task_ids)
 
+            note_checks = {}
             if completion_notes:
-                for tid in task_ids:
-                    execute_url(
-                        update_todo(
-                            id=tid, append_notes=f"\n[Completed] {completion_notes}"
-                        )
+                note = f"\n[Completed] {completion_notes}"
+                updates = []
+                for tid in dict.fromkeys(task_ids):
+                    before = things.get(tid) or {}
+                    if before:  # an unknown id must not spoil the list for the rest
+                        kind = "project" if before.get("type") == "project" else "to-do"
+                        updates.append(build_update(tid, {"append-notes": note}, kind))
+                    note_checks[tid] = partial(
+                        _not_shown,
+                        TaskChange(task_id=tid, add_notes=note),
+                        None,
+                        before,
+                    )
+                if updates and not execute_json(updates):
+                    _error_result(
+                        "The notes could not be sent to Things; no task was completed."
                     )
 
             done, errors = await _set_status(task_ids, "complete")
+            notes_missing = await _read_changes(note_checks) if note_checks else {}
 
             if ctx:
                 await ctx.report_progress(
@@ -441,6 +578,7 @@ def register_batch_tools(mcp: FastMCP):
                 retry="Retry without completion_notes: those were already sent."
                 if completion_notes
                 else "Retrying is safe.",
+                notes_missing=list(notes_missing),
             )
 
         except ToolError:
@@ -515,109 +653,158 @@ def register_batch_tools(mcp: FastMCP):
         output_schema=output_schema_for(ToolEnvelope[BulkResult]),
     )
     async def bulk_modify(
-        task_ids: list[str] = Field(..., min_length=1, max_length=50),
+        task_ids: Annotated[list[str] | None, Field(max_length=50)] = None,
         when: str | None = None,
         add_tags: list[str] | None = None,
         project: str | None = None,
         area: str | None = None,
+        changes: Annotated[list[TaskChange] | None, Field(max_length=50)] = None,
         ctx: Context = None,
     ) -> ToolResult:
-        """[tasks-gtd] Apply the same modification to multiple tasks. Batch version of modify-task.
+        """[tasks-gtd] Modify multiple tasks in one call: one change for all, or a different change per task.
 
         GTD Stage: Organize
-        Use when: Moving, tagging, or rescheduling many tasks at once.
-        Provide project OR area, not both.
+        Use when: Moving, tagging, rescheduling or adding notes to several tasks.
+        One change for all: task_ids plus when, add_tags, project or area.
+        A different change per task: changes, and nothing else.
+
+        The tasks are read back. meta.unconfirmed lists what Things does not show
+        yet: that change was sent, so look before you send it again. Things ignores
+        dates on its own repeating to-dos.
 
         Args:
-            task_ids: List of task UUIDs to modify (1-50).
+            task_ids: List of task UUIDs that all get the same change (1-50).
             when: Reschedule all tasks (today, tomorrow, evening, anytime, someday, or YYYY-MM-DD).
                 Add @HH:MM for a reminder at that time (2026-11-14@09:00, tomorrow@08:30);
                 a plain date keeps an existing reminder, anytime/someday removes it.
             add_tags: Tags to add to all tasks (e.g. ["@computer"]).
             project: Move all tasks to this project (name or UUID). Mutually exclusive with area.
             area: Move all tasks to this area (name or UUID). Mutually exclusive with project.
+            changes: Instead of the above: one entry per task (1-50), each with task_id and any of
+                add_notes, when, deadline, add_tags, project, area.
         """
-        validate_uuid_list(task_ids)
-
-        if project and area:
-            _error_result(
-                "Provide project OR area, not both — they are mutually exclusive."
-            )
-
-        if not any([when, add_tags, project, area]):
-            _error_result(
-                "Provide at least one modification (when, add_tags, project, or area)."
-            )
+        shared = {"when": when, "add_tags": add_tags, "project": project, "area": area}
+        if changes:
+            if task_ids or any(shared.values()):
+                _error_result(
+                    "Use changes on its own, or task_ids with one change for all."
+                )
+        else:
+            validate_uuid_list(task_ids)
+            # Each task once: a repeated id is the same change again
+            changes = [TaskChange(task_id=t, **shared) for t in dict.fromkeys(task_ids)]
+        ids = [change.task_id for change in changes]
+        validate_uuid_list(ids, "changes" if not task_ids else "task_ids")
+        if len(set(ids)) < len(ids):
+            _error_result("A task is listed twice in changes; give it one entry.")
+        for change in changes:
+            _check_change(change)
 
         try:
+            if ctx:
+                await ctx.report_progress(
+                    progress=0, total=len(ids), message="Modifying tasks"
+                )
             _ensure_things_running()
 
-            if add_tags:
-                validate_tag_names(add_tags)
-                ensure_tags_exist(add_tags)
+            all_tags = dict.fromkeys(t for c in changes for t in c.add_tags or [])
+            if all_tags:
+                ensure_tags_exist(list(all_tags))
 
-            # Resolve project/area to UUID if provided by name
-            list_id = None
-            if project:
-                list_id = resolve_list_id(project, "project")
-            elif area:
-                list_id = resolve_list_id(area, "area")
-
-            # Use URL scheme update for each task (update doesn't support batching)
-            succeeded_ids: list[str] = []
-            failed_ids: list[str] = []
+            # One JSON update list, so one URL however many tasks
+            resolve = cache(resolve_list_id)
+            updates, checks = [], {}
             errors: list[BulkItemError] = []
-            total = len(task_ids)
-            for idx, tid in enumerate(task_ids, start=1):
-                if ctx:
-                    await ctx.report_progress(
-                        progress=idx,
-                        total=total,
-                        message=f"Modifying task {idx}/{total}",
-                    )
-                url = update_todo(
-                    id=tid,
-                    when=when,
-                    add_tags=add_tags,
-                    list_id=list_id,
+
+            def fail(task_id: str, reason: str) -> None:
+                errors.append(
+                    BulkItemError(task_id=task_id, action="modify", reason=reason)
                 )
-                success = execute_url(url)
-                if success:
-                    succeeded_ids.append(tid)
-                else:
-                    failed_ids.append(tid)
-                    errors.append(
-                        BulkItemError(
-                            task_id=tid,
-                            action="modify",
-                            reason="URL scheme failed",
-                        )
+
+            titles = {}
+            for change in changes:
+                list_id = None
+                if change.project:
+                    list_id = resolve(change.project, "project")
+                elif change.area:
+                    list_id = resolve(change.area, "area")
+                before = things.get(change.task_id) or {}
+                titles[change.task_id] = before.get("title", change.task_id)
+                if before.get("type") != "to-do":
+                    # Not sent: Things ignores a to-do update for anything else
+                    kind = before.get("type")
+                    fail(
+                        change.task_id,
+                        f"Not a to-do but of type {kind}; see modify-project"
+                        if kind
+                        else "No to-do with this id",
                     )
-                    logger.warning(f"Failed to modify task {tid}")
+                    continue
+                updates.append(
+                    build_update(
+                        change.task_id,
+                        {
+                            "append-notes": change.add_notes,
+                            "when": change.when,
+                            "deadline": change.deadline and change.deadline.isoformat(),
+                            "add-tags": change.add_tags,
+                            "list-id": list_id,
+                        },
+                    )
+                )
+                checks[change.task_id] = partial(_not_shown, change, list_id, before)
 
-            changes = []
-            if when:
-                changes.append(f"scheduled to {when}")
-            if add_tags:
-                changes.append(f"tagged with {', '.join(add_tags)}")
-            if project:
-                changes.append(f"moved to project {project}")
-            if area:
-                changes.append(f"moved to area {area}")
+            sent = bool(updates) and execute_json(updates)
+            unconfirmed = await _read_changes(checks)
+            done = [tid for tid in checks if tid not in unconfirmed]
+            if not sent:
+                for tid in unconfirmed:
+                    fail(tid, "The change could not be sent to Things")
+                unconfirmed = {}
+            if not done and not unconfirmed:
+                reasons = dict.fromkeys(e.reason for e in errors)
+                _error_result(f"No task was modified. {'; '.join(reasons)}.")
+            if ctx:
+                await ctx.report_progress(
+                    progress=len(ids), total=len(ids), message="Tasks modified"
+                )
 
-            text_body = (
-                f"Modified {len(succeeded_ids)}/{len(task_ids)} tasks: "
-                f"{', '.join(changes)}."
-            )
+            summary = f"Modified {len(done)}/{len(ids)} tasks"
+            text_body = summary
+            if task_ids:
+                text_body += f": {', '.join(_describe(changes[0]))}."
+            else:
+                text_body += ":\n" + "\n".join(
+                    f"- {titles[c.task_id]}: {', '.join(_describe(c))}"
+                    for c in changes
+                    if c.task_id in done
+                )
+            if unconfirmed:
+                summary += f"; {len(unconfirmed)} sent but not confirmed yet"
+                text_body += (
+                    "\nSent, but Things does not show it yet. Look before you send "
+                    "it again:\n"
+                ) + "\n".join(
+                    f"- {titles[tid]} ({tid}): {', '.join(misses)}"
+                    for tid, misses in unconfirmed.items()
+                )
+            if errors:
+                summary += f"; {len(errors)} failed"
+                text_body += "\nNot modified:\n" + "\n".join(
+                    f"- {titles[e.task_id]} ({e.task_id}): {e.reason}" for e in errors
+                )
             return bulk_result(
-                requested=len(task_ids),
-                succeeded_ids=succeeded_ids,
-                failed_ids=failed_ids,
+                requested=len(ids),
+                succeeded_ids=done,
+                failed_ids=[e.task_id for e in errors],
                 errors=errors,
-                summary=f"Modified {len(succeeded_ids)}/{len(task_ids)} tasks.",
+                summary=f"{summary}.",
                 text=text_body,
-                by_action={"modify": len(succeeded_ids)},
-                meta={"changes": changes},
+                by_action={"modify": len(done)},
+                meta={
+                    "changes": _describe(changes[0]) if task_ids else None,
+                    "unconfirmed": unconfirmed,
+                },
             )
 
         except ToolError:

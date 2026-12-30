@@ -134,7 +134,7 @@ Full parameters for every tool: **[docs/tools.md](docs/tools.md)**.
 | `bulk-capture` | Capture many tasks to the Inbox in one call |
 | `bulk-complete` | Complete one or many tasks by ID, or one by fuzzy title, with optional notes |
 | `bulk-cancel` | Cancel many tasks by ID |
-| `bulk-modify` | Apply the same changes to many tasks |
+| `bulk-modify` | Change many tasks in one call: the same change for all, or a different one per task |
 | `bulk-triage` | Record triage decisions across many inbox items |
 
 Plus `search-tasks`, `get-projects`, `get-project`, `get-areas`, `get-area`, `get-tags` and `show-in-app`, the resources `things://inbox/count`, `things://today`, `things://stalled-projects`, `things://triage/stats`, `things://contexts`, `things://config`, and the prompts `weekly-review`, `process-inbox-to-zero` and `plan-project`.

@@ -764,7 +764,8 @@ def register_gtd_organize_tools(mcp: FastMCP):
 
         GTD Stage: Organize
         Instead use: bulk-complete for completing, defer-task for rescheduling,
-                     delegate-task for delegation.
+                     delegate-task for delegation, bulk-modify for several tasks
+                     (its `changes` takes a different change per task).
 
         Notes are Markdown: Things renders it, and notes/add_notes/prepend_notes
         pass it through unchanged, line breaks included.

@@ -142,3 +142,5 @@ def test_unapplied_compares_only_exact_fields():
         "deadline (Things shows 2026-12-01)",
     ]
     assert unapplied(todo, when="someday") == ["when (Things shows Today)"]
+    assert unapplied(todo, when="anytime") == [f"when (Things shows {today})"]
+    assert unapplied({**todo, "start_date": None}, when="anytime") == []

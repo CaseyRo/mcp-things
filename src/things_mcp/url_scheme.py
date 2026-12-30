@@ -629,6 +629,21 @@ def construct_json_url(items: list[dict[str, Any]]) -> str:
     return url
 
 
+def build_update(
+    id: str, attributes: dict[str, Any], type: str = "to-do"
+) -> dict[str, Any]:
+    """An ``update`` operation for the JSON command; attributes that are None stay as they are.
+
+    ``type`` must match the item: a project sent as a to-do is a silent no-op.
+    """
+    return {
+        "type": type,
+        "operation": "update",
+        "id": id,
+        "attributes": {k: v for k, v in attributes.items() if v is not None},
+    }
+
+
 def update_checklist_json(id: str, items: list[dict[str, Any]]) -> str:
     """JSON URL that replaces a to-do's whole checklist with ``items``.
 
@@ -637,26 +652,17 @@ def update_checklist_json(id: str, items: list[dict[str, Any]]) -> str:
     ``completed``/``canceled``. Things rewrites the checklist, so every item
     gets a new UUID.
     """
-    return construct_json_url(
-        [
-            {
-                "type": "to-do",
-                "operation": "update",
-                "id": id,
-                "attributes": {"checklist-items": items},
-            }
-        ]
-    )
+    return construct_json_url([build_update(id, {"checklist-items": items})])
 
 
 def execute_json(items: list[dict[str, Any]]) -> bool:
     """Execute a Things JSON API request for bulk operations.
 
     Args:
-        items: List of to-do, project, or heading objects
+        items: List of to-do, project, or heading objects, or `build_update` operations
 
     Returns:
-        True if successful, False otherwise
+        True if Things was handed the request, False otherwise
     """
     url = construct_json_url(items)
     return execute_url(url)
