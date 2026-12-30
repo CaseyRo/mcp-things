@@ -4,6 +4,7 @@ From here on, versions are git tags (`v*`), cut by the release workflow; entries
 
 ## Unreleased
 
+- fix: `id` and `uuid` are accepted where a tool takes `task_id` (modify-task, defer-task, delegate-task, convert-to-project, complete-task). The schemas did not change.
 - fix: read tools may take 45 s and write tools 50 s (was 5 and 30). The tools block while they work, so the short limits stopped nothing and only threw finished answers away. A write that still runs over its limit now says that the change may have been made.
 - fix: the tag check logs an error only when a tag could not be checked or created, with the AppleScript error number and never the tag names. Every failed AppleScript call now logs that number (for example -600: Things not running, -1743: no permission). Before, every successful check logged `Failed to ensure tags exist`, and a tag that could not be created was not reported.
 - fix: daily-review, weekly-review, focus-mode and the other payload tools dump their models by alias, so to-dos carry `list` instead of `list_label`. The output schema forbids `list_label`, and the Cloudflare portal rejected every such result with -32602 (COS-279).

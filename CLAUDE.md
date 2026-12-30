@@ -185,6 +185,7 @@ THINGS_MCP_TRANSPORT=streamable-http  # Default: streamable-http transport (only
 
 - Strips n8n-specific extra parameters (`toolCallId`, `sessionId`, `action`, `chatInput`) per [n8n bug #21500](https://github.com/n8n-io/n8n/issues/21500)
 - Strips null values for optional fields (n8n sends explicit nulls)
+- Renames `id` / `uuid` to `task_id` for the tools in `TASK_ID_TOOLS` (a test keeps that set equal to the registered tools)
 - Tracks tool call statistics for shutdown summary
 
 ## Important Constraints

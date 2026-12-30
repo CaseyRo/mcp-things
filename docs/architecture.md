@@ -60,7 +60,8 @@ process, usually under launchd.
 - **Client compatibility** (`server_core.py`, `ClientCompatibilityMiddleware`):
   - flattens `anyOf` into type arrays for every client (n8n needs it);
   - applies strict-mode schemas for ChatGPT (`additionalProperties: false`, every field required and nullable);
-  - strips the extra arguments and explicit nulls n8n sends.
+  - strips the extra arguments and explicit nulls n8n sends;
+  - accepts `id` or `uuid` where a tool takes `task_id`.
   The same transforms apply to input and output schemas.
 - **Responses:** every tool returns a text block plus a typed `structuredContent` envelope
   (`tool_results.py`, `models.py`). Failures raise `ToolError`.
