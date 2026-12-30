@@ -1,13 +1,19 @@
 """Tests for AppleScript bridge module."""
 
+import subprocess
 from unittest import mock
 
+import pytest
+
 from things_mcp.applescript_bridge import (
+    SCRIPT_TIMEOUT,
+    AppleScriptTimeout,
     _script_metadata,
     _wrap_script_for_background,
     escape_applescript_string,
     run_applescript,
 )
+from things_mcp.tool_annotations import WRITE_TIMEOUT
 
 
 class TestEscapeApplescriptString:
@@ -83,6 +89,20 @@ class TestRunApplescript:
         )
         monkeypatch.setattr("things_mcp.applescript_bridge.subprocess.run", mock_run)
         assert run_applescript("bad script") is False
+
+    @pytest.mark.parametrize("script", ["one line", "two\nlines"])
+    def test_no_answer_in_time_is_not_a_plain_failure(
+        self, monkeypatch, caplog, script
+    ):
+        run = mock.Mock(
+            side_effect=subprocess.TimeoutExpired(["osascript", script], 40)
+        )
+        monkeypatch.setattr("things_mcp.applescript_bridge.subprocess.run", run)
+        with pytest.raises(AppleScriptTimeout, match="may still have been made") as e:
+            run_applescript(script)
+        assert run.call_args.kwargs["timeout"] == SCRIPT_TIMEOUT < WRITE_TIMEOUT
+        # TimeoutExpired holds the script, which holds user content
+        assert e.value.__suppress_context__ and script not in caplog.text
 
     def test_exception_returns_false(self, monkeypatch):
         monkeypatch.setattr(

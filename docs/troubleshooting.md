@@ -23,7 +23,8 @@ create still happened; `search-tasks` will find it.
 macOS ties the Automation permission for Things to the exact Python binary
 that runs the server. If you recreated `.venv` with a different Python (for
 example after `uv` picked a newer one), AppleScript waits for a permission
-prompt nobody sees.
+prompt nobody sees. The server gives up after 40 seconds (15 for its check that
+Things runs) and says so.
 
 - Run the server once in a terminal and accept the Automation prompt, or
 - check System Settings → Privacy & Security → Automation for the new interpreter, or

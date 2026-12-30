@@ -4,6 +4,8 @@ From here on, versions are git tags (`v*`), cut by the release workflow; entries
 
 ## Unreleased
 
+- perf: one check per write that Things runs (was two), and one question per tag instead of reading the name of every tag.
+- fix: `osascript` may take 40 s (15 s for the check that Things runs); it had no limit and could hang the server. A script that fails or is cut off is read back: bulk-complete, bulk-cancel and bulk-triage report per task what was done, and the area tools say that the change may have been made.
 - removed: `get-cache-stats` and the read cache behind it. No read ever used the cache, so the tool could only report zeros.
 - fix: `id` and `uuid` are accepted where a tool takes `task_id` (modify-task, defer-task, delegate-task, convert-to-project, complete-task). The schemas did not change.
 - fix: read tools may take 45 s and write tools 50 s (was 5 and 30). The tools block while they work, so the short limits stopped nothing and only threw finished answers away. A write that still runs over its limit now says that the change may have been made.

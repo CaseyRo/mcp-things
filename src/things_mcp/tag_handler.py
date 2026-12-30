@@ -40,14 +40,7 @@ def ensure_tags_exist(tags: list[str]) -> bool:
             script_lines.extend(
                 [
                     f'  set tagName to "{escaped_tag}"',
-                    "  set tagExists to false",
-                    "  repeat with t in tags",
-                    "    if name of t is tagName then",
-                    "      set tagExists to true",
-                    "      exit repeat",
-                    "    end if",
-                    "  end repeat",
-                    "  if not tagExists then",
+                    "  if not (exists tag tagName) then",
                     "    try",
                     "      make new tag with properties {name:tagName}",
                     '      log "Created tag: " & tagName',

@@ -14,6 +14,10 @@ _DEFAULT_DLQ_FILE = Path.home() / ".things-mcp" / "things_dlq.json"
 
 logger = logging.getLogger(__name__)
 
+# Seconds one app check may take. A tool checks up to three times before it gives
+# up, and that has to fit in its time limit.
+PING_TIMEOUT = 15
+
 
 # Import run_applescript for background execution support
 # Import at function level to avoid circular dependencies if needed
@@ -44,6 +48,7 @@ def is_things_running() -> bool:
             capture_output=True,
             text=True,
             check=False,
+            timeout=PING_TIMEOUT,
         )
         is_running = result.stdout.strip().lower() == "true"
 
@@ -53,7 +58,9 @@ def is_things_running() -> bool:
             # Use run_applescript for background execution support
             # Note: 'without activating' will be automatically added by run_applescript()
             run_applescript = _get_run_applescript()
-            ping_result = run_applescript('tell application "Things3" to return name')
+            ping_result = run_applescript(
+                'tell application "Things3" to return name', timeout=PING_TIMEOUT
+            )
             is_responsive = ping_result is not False and ping_result != ""
 
             if not is_responsive:
@@ -80,10 +87,10 @@ class ThingsAppState:
 
     def update_app_state(self):
         """Update app availability state"""
-        current_time = time.time()
-        if current_time - self.last_check_time > self.check_interval:
+        if time.time() - self.last_check_time > self.check_interval:
             self.is_available = is_things_running()
-            self.last_check_time = current_time
+            # After the check: a slow one would otherwise be out of date at once
+            self.last_check_time = time.time()
         return self.is_available
 
     def wait_for_app_availability(self, timeout=10):

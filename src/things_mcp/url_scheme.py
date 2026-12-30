@@ -9,7 +9,7 @@ import urllib.parse
 import webbrowser
 from typing import Any
 
-from .utils import circuit_breaker, is_things_running, rate_limiter
+from .utils import app_state, circuit_breaker, is_things_running, rate_limiter
 
 logger = logging.getLogger(__name__)
 
@@ -89,8 +89,9 @@ def execute_url(url: str) -> bool:
         return False
 
     try:
-        # Check if Things is running, attempt to launch if not
-        if not is_things_running():
+        # Check if Things is running, attempt to launch if not. The tool that got us
+        # here has just checked too, so this normally costs nothing.
+        if not app_state.update_app_state():
             logger.info("Things is not running, attempting to launch")
             if not launch_things():
                 logger.error("Failed to launch Things")

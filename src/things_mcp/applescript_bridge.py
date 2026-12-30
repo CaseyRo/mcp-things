@@ -4,9 +4,20 @@ import re
 import subprocess
 from typing import Any
 
+from fastmcp.exceptions import ToolError
+
 from .settings import get_settings
 
 logger = logging.getLogger(__name__)
+
+# Seconds osascript may take. It waits forever when Things hangs or the Automation
+# permission is gone, and it blocks the whole server meanwhile. Below WRITE_TIMEOUT,
+# so there is time left to read back what a cut-off script did.
+SCRIPT_TIMEOUT = 40
+
+
+class AppleScriptTimeout(ToolError):
+    """osascript was stopped; Things may still have run (part of) the script."""
 
 
 def _script_metadata(command: str, script: str) -> dict[str, Any]:
@@ -50,7 +61,7 @@ def _wrap_script_for_background(script: str) -> str:
     return script
 
 
-def run_applescript(script: str) -> str | bool:
+def run_applescript(script: str, timeout: float = SCRIPT_TIMEOUT) -> str | bool:
     """Run an AppleScript command and return the result.
 
     Automatically wraps commands targeting Things3 with 'without activating' to prevent
@@ -59,9 +70,13 @@ def run_applescript(script: str) -> str | bool:
 
     Args:
         script: The AppleScript code to execute
+        timeout: Seconds to wait for the answer
 
     Returns:
         The result of the AppleScript execution, or False if it failed
+
+    Raises:
+        AppleScriptTimeout: no answer in time, so what it did is unknown
     """
     try:
         # Wrap script for background execution if targeting Things3
@@ -71,11 +86,18 @@ def run_applescript(script: str) -> str | bool:
         # Check if script has newlines
         if "\n" in wrapped_script:
             result = subprocess.run(
-                ["osascript"], input=wrapped_script, capture_output=True, text=True
+                ["osascript"],
+                input=wrapped_script,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
             )
         else:
             result = subprocess.run(
-                ["osascript", "-e", wrapped_script], capture_output=True, text=True
+                ["osascript", "-e", wrapped_script],
+                capture_output=True,
+                text=True,
+                timeout=timeout,
             )
 
         if result.returncode != 0:
@@ -92,6 +114,13 @@ def run_applescript(script: str) -> str | bool:
             return False
 
         return result.stdout.strip()
+    except subprocess.TimeoutExpired:
+        logger.error("AppleScript stopped: no answer within %s s", timeout)
+        # from None: TimeoutExpired holds the script, and so user content
+        raise AppleScriptTimeout(
+            f"Things did not answer within {timeout} s. The change may still have "
+            "been made: read it back before you retry."
+        ) from None
     except Exception:
         logger.exception("Error running AppleScript")
         return False

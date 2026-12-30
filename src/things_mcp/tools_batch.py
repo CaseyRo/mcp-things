@@ -8,8 +8,11 @@ The `bulk-*` prefix denotes the N-item version of a singular tool:
 - bulk-triage = N x (complete|cancel|defer|schedule|delegate|assign) grouped by action
 """
 
+import asyncio
 import time
-from typing import Annotated, Literal
+from collections.abc import Callable
+from contextlib import suppress
+from typing import Annotated, Any, Literal
 
 import things
 from fastmcp import Context, FastMCP
@@ -17,11 +20,11 @@ from fastmcp.exceptions import ToolError
 from fastmcp.tools import ToolResult
 from pydantic import BaseModel, Field, model_validator
 
-from .applescript_bridge import run_applescript
+from . import reader as db
+from .applescript_bridge import AppleScriptTimeout, run_applescript
 from .input_validation import validate_tag_names, validate_uuid_list
 from .logging_config import get_logger
 from .models import BulkItemError, BulkResult, ToolEnvelope, output_schema_for
-from .reader import read_back
 from .resolvers import resolve_list_id
 from .tag_handler import ensure_tags_exist
 from .tool_annotations import TOOL_ANNOTATIONS, WRITE_TIMEOUT, tags_for
@@ -124,6 +127,102 @@ def _prefetch_titles(task_ids: list[str]) -> dict:
     return titles
 
 
+async def _read_changes(
+    checks: dict[str, Callable[[dict[str, Any]], list[str]]],
+) -> dict[str, list[str]]:
+    """Read to-dos back after a write until every check comes back empty.
+
+    ``checks`` maps a uuid to a function that lists what its row does not show.
+    Returns the uuids that still miss something when the window closes, with that
+    list. Things commits late (CDI-1255), so that means "not seen", not "failed".
+    """
+    missing: dict[str, list[str]] = {}
+    for delay in db.READBACK_DELAYS:
+        await asyncio.sleep(delay)
+        missing = {}
+        for uuid, check in checks.items():
+            row = {}
+            with suppress(Exception):  # an unreadable row shows nothing
+                row = things.get(uuid) or {}
+            if misses := check(row):
+                missing[uuid] = misses
+        if not missing:
+            break
+        checks = {uuid: checks[uuid] for uuid in missing}
+    return missing
+
+
+_STATUS = {"complete": "completed", "cancel": "canceled"}
+
+
+async def _set_status(
+    task_ids: list[str], action: Literal["complete", "cancel"]
+) -> tuple[list[str], list[BulkItemError]]:
+    """Complete or cancel tasks in one AppleScript: (ids done, errors for the rest).
+
+    The script stops at its first error and is cut off at the time limit, so after
+    a failure the database says which tasks were done.
+    """
+    status = _STATUS[action]
+    uuid_list = ", ".join(f'"{tid}"' for tid in task_ids)
+    script = (
+        f'tell application "Things3"\n'
+        f"  repeat with tid in {{{uuid_list}}}\n"
+        f"    set status of (to do id tid) to {status}\n"
+        f"  end repeat\n"
+        f"end tell"
+    )
+    with suppress(AppleScriptTimeout):
+        if run_applescript(script) is not False:
+            return task_ids, []
+
+    missing = await _read_changes(
+        dict.fromkeys(
+            task_ids, lambda row: [] if row.get("status") == status else [status]
+        )
+    )
+    return [tid for tid in task_ids if tid not in missing], [
+        BulkItemError(
+            task_id=tid,
+            action=action,
+            reason=f"AppleScript failed and Things does not show it as {status}",
+        )
+        for tid in missing
+    ]
+
+
+def _status_result(
+    action: str,
+    done: list[str],
+    errors: list[BulkItemError],
+    titles: dict[str, str],
+    retry: str = "Retrying is safe.",
+) -> ToolResult:
+    """The bulk-complete / bulk-cancel answer, from what `_set_status` returned."""
+    status = _STATUS[action]
+    if not done:
+        _error_result(
+            f"AppleScript failed. Read back: Things shows none of the {len(errors)} "
+            f"tasks as {status}. {retry}"
+        )
+    summary = f"{status.capitalize()} {len(done)} tasks"
+    text = f"{summary}:\n" + "\n".join(f"- {titles.get(tid, tid)}" for tid in done)
+    if errors:
+        summary += f", {len(errors)} not {status}"
+        text += f"\n\nNot {status}: {errors[0].reason}. {retry}\n" + "\n".join(
+            f"- {titles.get(e.task_id, e.task_id)} ({e.task_id})" for e in errors
+        )
+    return bulk_result(
+        requested=len(done) + len(errors),
+        succeeded_ids=done,
+        failed_ids=[e.task_id for e in errors],
+        errors=errors,
+        summary=f"{summary}.",
+        text=text,
+        by_action={action: len(done)},
+    )
+
+
 def register_batch_tools(mcp: FastMCP):
     """Register batch tools with the MCP server."""
 
@@ -212,7 +311,7 @@ def register_batch_tools(mcp: FastMCP):
 
             titles = [item.title for item in items]
             # CDI-1588: the JSON URL scheme returns no UUIDs; read the rows back.
-            found = await read_back(titles, since)
+            found = await db.read_back(titles, since)
             thing_ids, unapplied = [], {}
             text_body = f"Captured {len(items)} items"
             if default_when:
@@ -313,21 +412,7 @@ def register_batch_tools(mcp: FastMCP):
                         )
                     )
 
-            # Single AppleScript with UUID loop
-            uuid_list = ", ".join(f'"{tid}"' for tid in task_ids)
-            script = (
-                f'tell application "Things3"\n'
-                f"  repeat with tid in {{{uuid_list}}}\n"
-                f"    set status of (to do id tid) to completed\n"
-                f"  end repeat\n"
-                f"end tell"
-            )
-            result = run_applescript(script)
-            if result is False:
-                _error_result(
-                    f"AppleScript failed. {len(task_ids)} tasks may be partially completed. "
-                    "Verify with get-tasks and retry remaining."
-                )
+            done, errors = await _set_status(task_ids, "complete")
 
             if ctx:
                 await ctx.report_progress(
@@ -337,7 +422,7 @@ def register_batch_tools(mcp: FastMCP):
                 )
 
             # Track triage actions
-            for tid in task_ids:
+            for tid in done:
                 try:
                     triage_tracker.record(
                         task_id=tid,
@@ -348,18 +433,14 @@ def register_batch_tools(mcp: FastMCP):
                 except Exception:
                     pass
 
-            completed_titles = [titles.get(tid, tid) for tid in task_ids]
-            text_body = f"Completed {len(task_ids)} tasks:\n" + "\n".join(
-                f"- {t}" for t in completed_titles
-            )
-            return bulk_result(
-                requested=len(task_ids),
-                succeeded_ids=task_ids,
-                failed_ids=[],
-                errors=[],
-                summary=f"Completed {len(task_ids)} tasks.",
-                text=text_body,
-                by_action={"complete": len(task_ids)},
+            return _status_result(
+                "complete",
+                done,
+                errors,
+                titles,
+                retry="Retry without completion_notes: those were already sent."
+                if completion_notes
+                else "Retrying is safe.",
             )
 
         except ToolError:
@@ -398,20 +479,7 @@ def register_batch_tools(mcp: FastMCP):
             _ensure_things_running()
             titles = _prefetch_titles(task_ids)
 
-            uuid_list = ", ".join(f'"{tid}"' for tid in task_ids)
-            script = (
-                f'tell application "Things3"\n'
-                f"  repeat with tid in {{{uuid_list}}}\n"
-                f"    set status of (to do id tid) to canceled\n"
-                f"  end repeat\n"
-                f"end tell"
-            )
-            result = run_applescript(script)
-            if result is False:
-                _error_result(
-                    f"AppleScript failed. {len(task_ids)} tasks may be partially canceled. "
-                    "Verify with get-tasks and retry remaining."
-                )
+            done, errors = await _set_status(task_ids, "cancel")
 
             if ctx:
                 await ctx.report_progress(
@@ -420,7 +488,7 @@ def register_batch_tools(mcp: FastMCP):
                     message="Tasks canceled",
                 )
 
-            for tid in task_ids:
+            for tid in done:
                 try:
                     triage_tracker.record(
                         task_id=tid,
@@ -431,19 +499,7 @@ def register_batch_tools(mcp: FastMCP):
                 except Exception:
                     pass
 
-            canceled_titles = [titles.get(tid, tid) for tid in task_ids]
-            text_body = f"Canceled {len(task_ids)} tasks:\n" + "\n".join(
-                f"- {t}" for t in canceled_titles
-            )
-            return bulk_result(
-                requested=len(task_ids),
-                succeeded_ids=task_ids,
-                failed_ids=[],
-                errors=[],
-                summary=f"Canceled {len(task_ids)} tasks.",
-                text=text_body,
-                by_action={"cancel": len(task_ids)},
-            )
+            return _status_result("cancel", done, errors, titles)
 
         except ToolError:
             raise
@@ -632,95 +688,33 @@ def register_batch_tools(mcp: FastMCP):
                         message=message or f"Triaged {done_steps}/{total_steps}",
                     )
 
-            # Batch complete (single AppleScript)
-            if completes:
-                ids = [d.task_id for d in completes]
-                uuid_list = ", ".join(f'"{tid}"' for tid in ids)
-                script = (
-                    f'tell application "Things3"\n'
-                    f"  repeat with tid in {{{uuid_list}}}\n"
-                    f"    set status of (to do id tid) to completed\n"
-                    f"  end repeat\n"
-                    f"end tell"
-                )
-                if run_applescript(script) is not False:
-                    results["processed"] += len(completes)
-                    for d in completes:
-                        succeeded_ids.append(d.task_id)
-                        try:
-                            triage_tracker.record(
-                                task_id=d.task_id,
-                                task_title=titles.get(d.task_id, ""),
-                                action="completed",
-                                action_details={"bulk_triage": True},
-                            )
-                        except Exception:
-                            pass
-                    await _tick(len(completes), "Completed inbox items")
-                else:
-                    results["failed"] += len(completes)
+            # Complete and cancel: one AppleScript each
+            for action, group in (("complete", completes), ("cancel", cancels)):
+                if not group:
+                    continue
+                done, not_done = await _set_status([d.task_id for d in group], action)
+                results["processed"] += len(done)
+                succeeded_ids += done
+                for tid in done:
+                    with suppress(Exception):
+                        triage_tracker.record(
+                            task_id=tid,
+                            task_title=titles.get(tid, ""),
+                            action=_STATUS[action],
+                            action_details={"bulk_triage": True},
+                        )
+                if not_done:
+                    results["failed"] += len(not_done)
                     results["failures"].append(
                         {
-                            "action": "complete",
-                            "count": len(completes),
-                            "reason": "AppleScript failed",
+                            "action": action,
+                            "count": len(not_done),
+                            "reason": not_done[0].reason,
                         }
                     )
-                    for d in completes:
-                        failed_ids.append(d.task_id)
-                        errors.append(
-                            BulkItemError(
-                                task_id=d.task_id,
-                                action="complete",
-                                reason="AppleScript failed",
-                            )
-                        )
-                    await _tick(len(completes), "Complete batch failed")
-
-            # Batch cancel (single AppleScript)
-            if cancels:
-                ids = [d.task_id for d in cancels]
-                uuid_list = ", ".join(f'"{tid}"' for tid in ids)
-                script = (
-                    f'tell application "Things3"\n'
-                    f"  repeat with tid in {{{uuid_list}}}\n"
-                    f"    set status of (to do id tid) to canceled\n"
-                    f"  end repeat\n"
-                    f"end tell"
-                )
-                if run_applescript(script) is not False:
-                    results["processed"] += len(cancels)
-                    for d in cancels:
-                        succeeded_ids.append(d.task_id)
-                        try:
-                            triage_tracker.record(
-                                task_id=d.task_id,
-                                task_title=titles.get(d.task_id, ""),
-                                action="canceled",
-                                action_details={"bulk_triage": True},
-                            )
-                        except Exception:
-                            pass
-                    await _tick(len(cancels), "Canceled inbox items")
-                else:
-                    results["failed"] += len(cancels)
-                    results["failures"].append(
-                        {
-                            "action": "cancel",
-                            "count": len(cancels),
-                            "reason": "AppleScript failed",
-                        }
-                    )
-                    for d in cancels:
-                        failed_ids.append(d.task_id)
-                        errors.append(
-                            BulkItemError(
-                                task_id=d.task_id,
-                                action="cancel",
-                                reason="AppleScript failed",
-                            )
-                        )
-                    await _tick(len(cancels), "Cancel batch failed")
+                    failed_ids += [e.task_id for e in not_done]
+                    errors += not_done
+                await _tick(len(group), f"{action.capitalize()} batch processed")
 
             # Defer/schedule (individual URL scheme calls)
             for d in defers + schedules:

@@ -16,6 +16,7 @@ from fastmcp.exceptions import ToolError
 from pydantic import ValidationError
 
 from tests.conftest import create_mock_todo, tool_text
+from things_mcp.applescript_bridge import AppleScriptTimeout
 from things_mcp.tools_batch import CaptureItem, TriageDecision
 
 # ============================================================================
@@ -296,13 +297,40 @@ class TestBulkComplete:
 
     @pytest.mark.asyncio
     @pytest.mark.unit
-    async def test_applescript_failure(self):
+    async def test_applescript_failure(self, monkeypatch):
+        monkeypatch.setattr("things_mcp.reader.READBACK_DELAYS", (0,))
         self.things.get.side_effect = [
             create_mock_todo(uuid_str="test-id-001", title="Task 1"),
         ]
         self.mock_run_applescript.return_value = False
-        with pytest.raises(ToolError, match="AppleScript failed"):
+        with pytest.raises(ToolError, match="Things shows none of the 1"):
             await self.bulk_complete(task_ids=["test-id-001"])
+
+    @pytest.mark.asyncio
+    @pytest.mark.unit
+    @pytest.mark.parametrize("ended", [False, AppleScriptTimeout("late")])
+    async def test_a_cut_off_script_is_read_back(self, monkeypatch, ended):
+        """What the script did before it stopped counts, and only that."""
+        monkeypatch.setattr("things_mcp.reader.READBACK_DELAYS", (0, 0))
+        reads = {"test-id-001": 0, "test-id-002": 0}
+
+        def get(tid):
+            reads[tid] += 1
+            # Things commits late: the prefetch and the first read-back miss it
+            landed = tid == "test-id-001" and reads[tid] > 2
+            return create_mock_todo(
+                uuid_str=tid, title=tid, status="completed" if landed else "incomplete"
+            )
+
+        self.things.get.side_effect = get
+        self.mock_run_applescript.side_effect = [ended]
+        result = await self.bulk_complete(task_ids=["test-id-001", "test-id-002"])
+        data = result.structured_content["data"]
+        assert data["succeeded_ids"] == ["test-id-001"]
+        assert data["failed_ids"] == ["test-id-002"]
+        assert "does not show it as completed" in data["errors"][0]["reason"]
+        assert "1 not completed" in result.structured_content["summary"]
+        assert self.mock_triage_tracker.record.call_count == 1
 
     @pytest.mark.asyncio
     @pytest.mark.unit
@@ -376,13 +404,40 @@ class TestBulkCancel:
 
     @pytest.mark.asyncio
     @pytest.mark.unit
-    async def test_applescript_failure(self):
+    async def test_applescript_failure(self, monkeypatch):
+        monkeypatch.setattr("things_mcp.reader.READBACK_DELAYS", (0,))
         self.things.get.side_effect = [
             create_mock_todo(uuid_str="test-id-001", title="Task 1"),
         ]
         self.mock_run_applescript.return_value = False
-        with pytest.raises(ToolError, match="AppleScript failed"):
+        with pytest.raises(ToolError, match="Things shows none of the 1"):
             await self.bulk_cancel(task_ids=["test-id-001"])
+
+    @pytest.mark.asyncio
+    @pytest.mark.unit
+    @pytest.mark.parametrize("ended", [False, AppleScriptTimeout("late")])
+    async def test_a_cut_off_script_is_read_back(self, monkeypatch, ended):
+        """What the script did before it stopped counts, and only that."""
+        monkeypatch.setattr("things_mcp.reader.READBACK_DELAYS", (0, 0))
+        reads = {"test-id-001": 0, "test-id-002": 0}
+
+        def get(tid):
+            reads[tid] += 1
+            # Things commits late: the prefetch and the first read-back miss it
+            landed = tid == "test-id-001" and reads[tid] > 2
+            return create_mock_todo(
+                uuid_str=tid, title=tid, status="canceled" if landed else "incomplete"
+            )
+
+        self.things.get.side_effect = get
+        self.mock_run_applescript.side_effect = [ended]
+        result = await self.bulk_cancel(task_ids=["test-id-001", "test-id-002"])
+        data = result.structured_content["data"]
+        assert data["succeeded_ids"] == ["test-id-001"]
+        assert data["failed_ids"] == ["test-id-002"]
+        assert "does not show it as canceled" in data["errors"][0]["reason"]
+        assert "1 not canceled" in result.structured_content["summary"]
+        assert self.mock_triage_tracker.record.call_count == 1
 
     @pytest.mark.asyncio
     @pytest.mark.unit
@@ -625,7 +680,27 @@ class TestBulkTriage:
 
     @pytest.mark.asyncio
     @pytest.mark.unit
-    async def test_applescript_failure_counted(self):
+    async def test_a_timeout_does_not_stop_the_other_decisions(self, monkeypatch):
+        monkeypatch.setattr("things_mcp.reader.READBACK_DELAYS", (0,))
+        self.things.get.side_effect = lambda tid: create_mock_todo(
+            uuid_str=tid, status="completed" if tid == "test-id-001" else "incomplete"
+        )
+        self.mock_run_applescript.side_effect = AppleScriptTimeout("late")
+        result = await self.bulk_triage(
+            decisions=[
+                TriageDecision(task_id="test-id-001", action="complete"),
+                TriageDecision(task_id="test-id-002", action="cancel"),
+                TriageDecision(task_id="test-id-003", action="defer", when="tomorrow"),
+            ]
+        )
+        data = result.structured_content["data"]
+        assert data["succeeded_ids"] == ["test-id-001", "test-id-003"]
+        assert data["failed_ids"] == ["test-id-002"]
+
+    @pytest.mark.asyncio
+    @pytest.mark.unit
+    async def test_applescript_failure_counted(self, monkeypatch):
+        monkeypatch.setattr("things_mcp.reader.READBACK_DELAYS", (0,))
         self._mock_prefetch(["test-id-001"])
         self.mock_run_applescript.return_value = False
         decisions = [
