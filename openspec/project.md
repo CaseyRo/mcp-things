@@ -217,7 +217,6 @@ things:///show?id=today&query=search
 
 ### Performance Constraints
 
-- **Caching TTL** - Configurable per operation in `CACHE_TTL` dict (default: 30-300 seconds)
 - **Rate Limiting** - Prevents abuse but may delay rapid operations
 - **Circuit Breaker** - Opens after repeated failures, blocking operations temporarily
 - **Database Locks** - things-py reads can conflict with Things app writes
